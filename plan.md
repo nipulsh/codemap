@@ -216,6 +216,80 @@ Establish a measurable production-readiness baseline without adding new user-fac
 
 ---
 
+## Phase 11 — Runtime Trace Transport (implemented, branch `feat/runtime-transport`)
+
+Makes the Phase 9 runtime overlay usable outside tests. An instrumented app runs in its own process, so its events now travel over loopback HTTP into the extension host's shared `TraceCollector`.
+
+```text
+Instrumented app (own process)                     Extension host
+connectExpressToCodeMap(app)                        RuntimeTraceServerController
+  └─ HttpTraceSink ──POST /v1/events (Bearer)──▶      └─ TraceIngestServer (127.0.0.1)
+       batched, bounded, never throws                       └─ TraceCollector (RuntimeTraceRegistry)
+  finds server via env vars or                                   └─ panel: resolve routeIds → overlay
+  ~/.codemap/runtime/endpoint.json  ◀── written while server runs
+```
+
+- `src/runtime/transport/protocol.ts` — wire constants (`/v1/events`, env var names, limits) and `IngestBatchSchema`
+- `src/runtime/transport/TraceIngestServer.ts` — loopback-only server: Bearer token (timing-safe), Host allowlist (DNS rebinding), rejects `Origin` (browsers), 1 MiB body cap, 2000 events/batch, Zod validation before any ingest, no request content echoed in errors
+- `src/runtime/transport/HttpTraceSink.ts` — app-side sink: batches (500 / 250ms), one request in flight, bounded queue (10 000), failures drop the batch, unref'd timer, `flush()` / `close()` never reject
+- `src/runtime/transport/endpointFile.ts` — discovery file (0600 on POSIX, atomic write, loopback URLs only); `resolveTraceEndpoint()`: env (`CODEMAP_TRACE_ENDPOINT` + `CODEMAP_TRACE_TOKEN`) wins, then the file (`CODEMAP_TRACE_ENDPOINT_FILE` overrides its path)
+- `src/runtime/transport/RuntimeTraceServerController.ts` — VS Code–free lifecycle (idempotent start, removes the file only if it still holds its own token)
+- `src/runtime/client/index.ts` → `out/runtime/index.js` — public client: `connectExpressToCodeMap()`, `createCodeMapTraceSink()`, plus the existing instrumentation helpers
+- `shared/runtimeTrace.ts` `resolveRuntimeTraceRouteIds()` — host fills missing `routeId`s by HTTP method + route template, so apps never need CodeMap route IDs
+- `src/extension/runtimeServerCommands.ts` — commands **Start / Stop Runtime Trace Server**, **Copy Runtime Trace Env Vars**; settings `codemap.runtime.server.autoStart` (default `false`), `codemap.runtime.server.port` (default `0` = free port); status bar item; panel refresh debounced 300ms per batch
+- `instrumentExpress` options now take any `RuntimeEventSink` (`ingest(event): unknown`), not only `TraceCollector`
+
+Tests: `tests/runtime-transport-{server,sink,endpoint,integration}.test.ts`. The integration test runs the instrumented fixture app (`tests/fixtures/runtime-transport/`) in a **separate Node process** and checks route-ID resolution and overlay correlation end to end.
+
+Not included: npm publishing of the client, live streaming UI, OpenTelemetry. Known limitations are listed in [docs/14 § Known gaps](docs/14-design-decisions.md#known-gaps).
+
+---
+
+## Proposed — Feature Backlog
+
+Living list from the Dec 2026 codebase review. Tick items (`[x]` + commit/PR) when they ship; add new ideas here. Known gaps in existing behaviour are tracked in [docs/14-design-decisions.md § Known gaps](docs/14-design-decisions.md#known-gaps).
+
+**Priorities:** 1. ~~runtime transport~~ (done, Phase 11) · 2. impact analysis + git-diff overlay · 3. Next.js route support.
+
+### Finish what exists
+- [x] Runtime transport: local ingest endpoint in the extension + client-side sink for instrumented apps (Phase 11, branch `feat/runtime-transport`).
+- [ ] Live trace streaming into the overlay.
+- [ ] Host-side workspace search backed by the eager analysis index; "find symbol" expands the path to the node.
+- [ ] Filter settings: `codemap.ignore` globs, respect `.gitignore`, show-tests toggle (wire up `filter:update`).
+
+### Framework coverage
+- [ ] Next.js App Router (`app/**/route.ts`) + Pages API routes; page/layout tree.
+- [ ] Fastify, NestJS decorators, Hono, tRPC routers.
+- [ ] React component render tree (JSX edges, props, context providers).
+
+### Analysis
+- [ ] Impact / blast-radius analysis for a file or symbol.
+- [ ] Git-diff overlay (changed nodes vs `main` + impact radius).
+- [ ] Architecture rules (e.g. "`ui/` must not import `db/`") as diagnostics + CI check.
+- [ ] Dead-code detection (unreferenced exports/files).
+- [ ] Actionable cycle report (not just badges).
+- [ ] Hotspots: fan-in/fan-out, size, git churn as node size/heatmap.
+
+### Workflow & UX
+- [x] Live updates while vibe coding: new nodes neon-green, modified amber, auto-reveal, Jump toast (see docs/14 § 12).
+- [x] File expand shows function names only (fast syntax-only parse) + worker-pool priority fix (docs/14 § 13).
+- [ ] Setting to switch file expand between names-only and full (imports, classes); open button / tooltip so "open in editor" is discoverable; warm one worker first so early clicks are fast.
+- [ ] Live updates follow-ups: "Live" pause toggle + cap on auto-expansion per batch; persist change marks per workspace; "changes since last commit" mode; configurable debounce.
+- [ ] Persist explored view (expanded nodes + positions) per workspace.
+- [ ] Export graph to PNG/SVG/Mermaid; embed Mermaid in `PROJECT_ARCHITECTURE.md`.
+- [ ] Editor integration: "Reveal in CodeMap" context menu, CodeLens "Trace route" on handlers, follow active editor.
+- [ ] Headless CLI (`npx codemap analyze`) for docs + rule checks in CI.
+- [ ] MCP server exposing dependency/route/impact queries to AI agents.
+- [ ] OpenTelemetry trace import for the overlay.
+- [ ] Publish the runtime client as a real npm package.
+
+### Smaller
+- [ ] Real multi-worker pool.
+- [ ] Multi-root workspace support.
+- [ ] Configurable disk-cache TTL (currently fixed 24h in `fsDiskCache.ts`).
+
+---
+
 ## Architectural Rules for All Future Phases
 
 - **Lazy explorer remains lazy** — `ExplorerService` powers interactive exploration.

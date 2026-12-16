@@ -80,6 +80,42 @@ export const FilterStateSchema = z.object({
 });
 export type FilterState = z.infer<typeof FilterStateSchema>;
 
+/**
+ * Merge patches into one whose effect via `applyGraphPatch` equals applying
+ * them in order. Used to send a single `graph:patch` per live-update batch.
+ */
+export function mergeGraphPatches(patches: GraphPatch[]): GraphPatch {
+  const upsertNodes = new Map<string, GraphNode>();
+  const removeNodeIds = new Set<string>();
+  const upsertEdges = new Map<string, GraphEdge>();
+  const removeEdgeIds = new Set<string>();
+
+  for (const p of patches) {
+    // applyGraphPatch runs removes before upserts within one patch.
+    for (const id of p.removeNodeIds ?? []) {
+      upsertNodes.delete(id);
+      removeNodeIds.add(id);
+    }
+    for (const id of p.removeEdgeIds ?? []) {
+      upsertEdges.delete(id);
+      removeEdgeIds.add(id);
+    }
+    for (const n of p.upsertNodes ?? []) {
+      upsertNodes.set(n.id, n);
+    }
+    for (const e of p.upsertEdges ?? []) {
+      upsertEdges.set(e.id, e);
+    }
+  }
+
+  return {
+    upsertNodes: [...upsertNodes.values()],
+    removeNodeIds: [...removeNodeIds],
+    upsertEdges: [...upsertEdges.values()],
+    removeEdgeIds: [...removeEdgeIds],
+  };
+}
+
 /** Apply a graph patch onto a snapshot (immutable). Safe for webview + extension. */
 export function applyGraphPatch(
   snapshot: GraphSnapshot,

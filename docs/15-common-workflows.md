@@ -103,11 +103,15 @@ If no panel exists, refresh command creates one and bootstraps.
 
 ## 8. Filesystem change while expanded
 
-1. Watcher fires for a path.
-2. Panel classifies directory vs file vs delete.
-3. Invalidate FolderCache and/or FileCache + FunctionCache.
-4. If that folder/file is expanded → remove children / collapse + expand again.
-5. Webview receives patches reflecting new children or reparsed symbols.
+Live updates while you (or an AI agent) edit code:
+
+1. Watcher events go to `FsEventBatcher` (ignored dirs and editor temp files dropped; bursts debounced 300 ms, max 1.5 s).
+2. The batch runs through `ArchitecturePanel.exclusive` so it never interleaves with refresh or a user expand.
+3. `ExplorerService.applyFsChanges` diffs the graph: new files reveal their ancestor folders and new source files auto-expand to show their functions; edited expanded files diff symbols by body hash; deleted paths drop their nodes.
+4. Webview gets one `graph:patch` (existing nodes keep their positions) then `graph:changes`.
+5. New nodes get a **neon-green** border, modified ones **amber**. A toast shows "N new · M modified" with **Jump** (the camera never moves on its own). Click a node to clear its mark; **Clear highlights (N)** in the toolbar clears all.
+
+Files that change while their folder is collapsed are not revealed (only creations are).
 
 ---
 
@@ -149,6 +153,17 @@ Prefetch failures are swallowed (no banner) so background work stays quiet.
 3. Prefetch cancelled; maps cleared; worker terminated; singleton cleared.
 
 Reopening starts fresh (no disk restore).
+
+---
+
+## 13. Tracing a running Express app (Phase 11)
+
+1. **CodeMap: Start Runtime Trace Server** (or set `codemap.runtime.server.autoStart`). The server binds `127.0.0.1:<port>` and writes `~/.codemap/runtime/endpoint.json`.
+2. In the app, before registering routes: `connectExpressToCodeMap(app)` from `out/runtime/index.js`. It reads the endpoint file (or `CODEMAP_TRACE_ENDPOINT` + `CODEMAP_TRACE_TOKEN`). If none is found it is a no-op.
+3. Optional: wrap functions with `withCodeMapSpan(name, fn, { functionName, filePath })` so spans correlate to static nodes.
+4. Each request → `HttpTraceSink` batches events → `POST /v1/events` → `TraceIngestServer` validates → shared `TraceCollector`.
+5. After each batch the panel sends `runtimeTrace:list` (debounced 300ms). Summaries get `routeId`s from static routes by method + route template.
+6. Route Trace → **Runtime Overlay** → pick the trace.
 
 ## Related docs
 

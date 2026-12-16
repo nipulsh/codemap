@@ -26,7 +26,8 @@ Schemas: [`shared/messages.ts`](../shared/messages.ts).
 | `type` | Payload | When |
 |--------|---------|------|
 | `graph:full` | `GraphSnapshot` | Bootstrap / refresh root replace |
-| `graph:patch` | `GraphPatch` | Expand/collapse/FS updates |
+| `graph:patch` | `GraphPatch` | Expand/collapse/FS updates (one merged patch per live batch) |
+| `graph:changes` | `LiveChanges` `{ added: string[], modified: string[] }` ([`shared/liveChanges.ts`](../shared/liveChanges.ts)) | After each live-update batch's patch — node ids to highlight |
 | `progress` | `{ message, percent? }` | Loading / parsing status |
 | `error` | `{ message, scope }` | Failures (scanner, panel, message-bus, …) |
 | `search:results` | `SearchResult[]` | **Schema ready; UI ignores** |

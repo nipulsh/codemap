@@ -171,12 +171,16 @@ finally busy = false
 | | |
 |--|--|
 | **File** | ~L291 |
-| **Purpose** | Parse a source file; add symbols + import edges; rewire calls |
+| **Purpose** | Show a file's functions (default) or, with `fileDetail: 'full'`, all symbols + import edges; rewire calls |
 | **Parameters** | `path: string` |
-| **Calls** | `ensureParsed`, `makeNode`/`makeEdge`, `rewireCallsToFile`, `patch` |
-| **Side effects** | Progress messages; FileCache fill; expandedFiles |
+| **Calls** | `loadFileView` (→ `pool.parseSymbols` or `ensureParsed`), `makeNode`/`makeEdge`, `rewireCallsToFile`, `patch` |
+| **Side effects** | Progress messages (`Parsing <name>…`, then cleared); FileCache fill in `full` mode only; expandedFiles |
 
-**Complexity:** Dominated by worker parse + O(symbols + deps + existing call edges) for rewire.
+**Complexity:** Dominated by the worker parse (syntax-only in the default mode) + O(symbols + deps + existing call edges) for rewire.
+
+### `ExplorerService.loadFileView` (private)
+
+Shared by `expandFile` and live sync (`syncFileSymbols`). `functions` mode: hash the bytes, reuse a fresh FileCache entry if prefetch already parsed the file, else `pool.parseSymbols`; keep only `Function` / `Component`. `full` mode: `ensureParsed` and keep import data.
 
 ---
 

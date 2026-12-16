@@ -4,7 +4,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![VS Code](https://img.shields.io/badge/VS%20Code-Extension-007ACC?logo=visualstudiocode&logoColor=white)](https://code.visualstudio.com/)
 [![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/unit%20tests-192%20passing-brightgreen)](#validation)
+[![Tests](https://img.shields.io/badge/unit%20tests-257%20passing-brightgreen)](#validation)
 
 > **Explore your codebase like a map** — expand folders, trace Express routes, and overlay live runtime spans inside VS Code.
 
@@ -94,10 +94,19 @@ sequenceDiagram
     UI-->>You: Canvas updates in place
 ```
 
+Block colours (also shown as a legend in the toolbar; hover a chip for details):
+
+| Colour | Block |
+|--------|-------|
+| Green | File (grey-green: Interface) |
+| Blue | Folder (`D`) and Function (`ƒ`) |
+| Teal | React component |
+| Purple / brown / grey | Class / Enum / Workspace root |
+
 | Gesture | Result |
 |---------|--------|
 | Double-click folder | List immediate children |
-| Double-click file | Parse AST → symbols + import edges |
+| Double-click file | List its function / component names (syntax-only parse; no import edges by default) |
 | Double-click function | Resolve direct callees |
 | Ctrl/Cmd+double-click | Open file at symbol line |
 
@@ -149,10 +158,11 @@ flowchart TB
 
 **Try it:**
 
-1. In your Express app: `instrumentExpress(app, { collector })`
-2. Send a few requests to your API
-3. In Route Trace → switch **Static** → **Runtime Overlay**
-4. Select a completed trace from the dropdown
+1. Command Palette → **CodeMap: Start Runtime Trace Server**
+2. In your Express app, before routes: `connectExpressToCodeMap(app)` (see [Production scope](#production-scope))
+3. Send a few requests to your API
+4. In Route Trace → switch **Static** → **Runtime Overlay**
+5. Select a completed trace from the dropdown (the list refreshes as traces arrive)
 
 ```mermaid
 flowchart LR
@@ -320,7 +330,7 @@ Press **F5** to launch the Extension Development Host, then:
 | `npm run compile` | Bundle extension, worker, and webview |
 | `npm run watch` | Rebuild on file changes |
 | `npm run typecheck` | TypeScript check (extension + webview) |
-| `npm run test:unit` | Fixture and protocol unit tests (192) |
+| `npm run test:unit` | Fixture, protocol, and cross-process integration tests (258; 1 POSIX-only skip on Windows) |
 | `npm run lint` | ESLint over `src`, `shared`, and `tests` |
 | `npm run benchmark` | All performance suites → `benchmark-results/REPORT.md` |
 | `npm run benchmark:workspace` | Workspace analysis, lazy-vs-eager, document size |
@@ -338,16 +348,35 @@ CodeMap ships two complementary modes:
 | **Lazy explorer** | `ExplorerService` | Interactive folder/file/symbol expansion on demand |
 | **Eager analysis** | `WorkspaceAnalysisService` | Full-workspace scan, routes, call chains, architecture docs |
 
-**Express instrumentation** (opt-in):
+**Express instrumentation** (opt-in). Your app runs in its own process and sends traces to the extension over loopback HTTP:
+
+1. In VS Code: **CodeMap: Start Runtime Trace Server** (or set `codemap.runtime.server.autoStart: true`).
+2. In your app (`npm run compile` builds the client to `out/runtime/index.js`; it is not on npm yet):
 
 ```typescript
 import express from 'express';
-import { instrumentExpress } from 'codemap/runtime'; // your import path
-import { getRuntimeTraceCollector } from './traceRegistry';
+// Path to your CodeMap checkout/extension folder:
+import { connectExpressToCodeMap, withCodeMapSpan } from '<codemap>/out/runtime';
 
 const app = express();
-instrumentExpress(app, { collector: getRuntimeTraceCollector() });
+const codemap = connectExpressToCodeMap(app); // before registering routes
+// codemap.connected === false → no server found; the app runs unaffected.
+
+app.get('/users/:id', handler);
+
+// Optional explicit spans, correlated to static nodes by file + function name:
+await withCodeMapSpan('getUser', () => getUser(id), { functionName: 'getUser', filePath: __filename });
+
+// On shutdown, send what's still queued:
+await codemap.sink.close();
 ```
+
+The client finds the server through `~/.codemap/runtime/endpoint.json`, or `CODEMAP_TRACE_ENDPOINT` + `CODEMAP_TRACE_TOKEN` (**CodeMap: Copy Runtime Trace Env Vars**) for containers or other users. The server binds `127.0.0.1` only and requires the token. Sending never throws into your app; if CodeMap is down, events are dropped.
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `codemap.runtime.server.autoStart` | `false` | Start the trace server with VS Code |
+| `codemap.runtime.server.port` | `0` | Fixed port; `0` = any free port |
 
 ---
 
@@ -359,6 +388,8 @@ instrumentExpress(app, { collector: getRuntimeTraceCollector() });
 | **CodeMap: Open Route Trace** | Switch to route trace view |
 | **CodeMap: Refresh Graph** | Clear caches and re-expand explored nodes |
 | **CodeMap: Generate Architecture Document** | Write `PROJECT_ARCHITECTURE.md` |
+| **CodeMap: Start / Stop Runtime Trace Server** | Accept traces from instrumented apps (loopback only) |
+| **CodeMap: Copy Runtime Trace Env Vars** | Copy endpoint + token for apps that can't read the endpoint file |
 | Double-click folder / file / function | Progressive expansion |
 | Ctrl/Cmd+double-click | Open source at symbol |
 
@@ -401,8 +432,8 @@ For engineer-oriented deep dives, see [`docs/`](docs/README.md).
 
 | Check | Status |
 |-------|--------|
-| Unit tests | 192 passing |
-| Typecheck | pass |
+| Unit tests | 257 passing, 1 skipped on Windows (POSIX file mode) |
+| Typecheck | fails on `shared/graph.ts` (zod 4 `z.record` arity; pre-existing, tracked in docs/14 Known gaps) |
 | Lint | pass |
 | Benchmarks | `npm run benchmark` |
 
@@ -415,6 +446,7 @@ For engineer-oriented deep dives, see [`docs/`](docs/README.md).
 | **Done** | Lazy explorer, cache, file watcher, call edges |
 | **Done** | Workspace analysis, Express routes, call tracing, route trace UI |
 | **Done** | Runtime protocol, instrumentation, overlay UI, production hardening |
+| **Done** | Cross-process runtime trace transport (Phase 11) |
 | **Future** | Fastify/Next.js instrumentation, search/filter polish, Marketplace |
 
 ---

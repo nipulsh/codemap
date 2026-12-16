@@ -118,6 +118,18 @@ TypeScript config location (`configPath`) and directory (`baseDir`) used for mod
 
 Isolated HTML/JS page hosted inside VS Code. CodeMap’s React app runs here and talks to the host only through messages.
 
+### Trace ingest server
+
+Loopback-only HTTP server in the extension host (`TraceIngestServer`) that receives runtime events from an instrumented app in another process. Token-protected. See Phase 11 in `plan.md`.
+
+### Trace sink / HttpTraceSink
+
+Anything with `ingest(event)` that instrumentation writes to. `HttpTraceSink` batches events and POSTs them to the ingest server; `TraceCollector` is the in-process sink.
+
+### Endpoint file
+
+`~/.codemap/runtime/endpoint.json` — URL + token written while the trace server runs, so apps connect without config. Contains a secret.
+
 ### Worker / Worker Pool
 
 Node `worker_threads` Worker running `parseWorker.js`. `WorkerPool` queues jobs with high/low priority over a single worker.

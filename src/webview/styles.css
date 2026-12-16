@@ -44,6 +44,7 @@ body,
 
 .cm-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
@@ -769,4 +770,35 @@ body,
 .cm-edge-overlay-runtime-only {
   stroke: #61afef !important;
   stroke-dasharray: 2 2;
+}
+
+/* Toolbar node-colour legend */
+.cm-node-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cm-node-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--cm-muted);
+  cursor: help;
+}
+
+.cm-node-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  border: 1px solid var(--cm-border);
+  color: var(--cm-fg);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
 }

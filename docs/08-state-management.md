@@ -92,6 +92,8 @@ Owned by [`WorkerPool`](../src/parser/workerPool.ts):
 | `progress` | Status string |
 | `error` | Error banner string |
 | `layoutEngine` | `'elk' \| 'dagre' \| …` hint for UI |
+| `changeMarks` | `Map<nodeId, 'added' \| 'modified'>` — live-update highlights; cleared per node on click, all via "Clear highlights", pruned when nodes disappear. Webview memory only (lost on reload) |
+| `lastChangeBatch` | `{ seq, changes }` of the latest `graph:changes` — drives the "N new — Jump" toast |
 
 ### `ArchitectureGraph` (React Flow)
 

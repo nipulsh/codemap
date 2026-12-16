@@ -19,17 +19,18 @@ stateDiagram-v2
 
 ## Activation
 
-[`package.json`](../package.json) sets `"activationEvents": []`. On modern VS Code, **contributing commands** still activates the extension when those commands run.
+[`package.json`](../package.json) sets `"activationEvents": ["onStartupFinished"]` (Phase 11) so `codemap.runtime.server.autoStart` can start the trace server without a command. Contributed commands also activate the extension when run.
 
 **Entry:** `main` → `./out/extension.js` (bundled from [`src/extension/activate.ts`](../src/extension/activate.ts)).
 
 ### `activate(context)`
 
-1. Register `codemap.openArchitecture`.
-2. Register `codemap.refreshGraph`.
-3. Push both disposables onto `context.subscriptions` so VS Code disposes them on unload.
+1. `registerArchitectureCommands` — document / agent-context commands.
+2. `registerRuntimeServerCommands` — trace server commands + status bar item; if `codemap.runtime.server.autoStart` is `true`, starts the trace server.
+3. Register `codemap.openArchitecture`, `codemap.refreshGraph`, `codemap.openRouteTrace`.
+4. Everything is pushed onto `context.subscriptions` so VS Code disposes it on unload. Disposal stops the trace server and removes its endpoint file.
 
-No panel, worker, or scanner starts until a command runs.
+No panel, worker, or scanner starts until a command runs. With `autoStart` off (default), no port is opened either.
 
 ---
 
@@ -39,6 +40,10 @@ No panel, worker, or scanner starts until a command runs.
 |---------|-----------|
 | Open Architecture | `createOrShow` then `bootstrap()` |
 | Refresh Graph | If `current` → `refresh()`; else create + `bootstrap()` |
+| Open Route Trace | `createOrShow` then `openRouteTrace()` |
+| Start Runtime Trace Server | `RuntimeTraceServerController.start()` → writes `~/.codemap/runtime/endpoint.json`, shows status bar item |
+| Stop Runtime Trace Server | `stop()` → closes port, removes endpoint file if still ours |
+| Copy Runtime Trace Env Vars | Copies `CODEMAP_TRACE_ENDPOINT` / `CODEMAP_TRACE_TOKEN` (also the status bar click) |
 
 Commands remain registered for the lifetime of the activation.
 

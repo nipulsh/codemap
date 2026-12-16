@@ -238,18 +238,23 @@ series of graph:patch messages
 
 ## 11. Filesystem change
 
+Live updates (see [14 § 12](14-design-decisions.md#12-live-updates-diff-patches--webview-change-marks)):
+
 ```
-FileSystemWatcher onDidChange/Create/Delete
+FileSystemWatcher onDidCreate/Change/Delete
         ↓
-handleFsEvent(uri)
+FsEventBatcher.push(path, type)   — drops ignored paths, coalesces per path
+        ↓  (300 ms quiet, max 1.5 s)
+ArchitecturePanel.applyLiveBatch  — queued behind other explorer work (exclusive)
         ↓
-Directory → onDirectoryChanged
-File → onFileChanged (+ parent directory)
+ExplorerService.applyFsChanges(events)
+  deleted → remove nodes under path
+  created → reveal ancestor folders, attach node, auto-expand new source files
+  changed → re-hash; expanded files diff symbols (body hash) + import edges
         ↓
-Invalidate caches
-If still expanded → collapse then re-expand
+one merged graph:patch  →  graph:changes { added, modified }
         ↓
-graph:patch
+webview: positions kept; added = neon-green border, modified = amber
 ```
 
 ---

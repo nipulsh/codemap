@@ -1,6 +1,7 @@
 import type { NodeProps } from '@xyflow/react';
 import { Handle, Position } from '@xyflow/react';
 import type { NodeKind } from '../../../shared/graph';
+import { NODE_ICONS } from '../nodeLegend';
 
 export interface ArchitectureNodeData {
   label: string;
@@ -21,17 +22,7 @@ export interface ArchitectureNodeData {
   [key: string]: unknown;
 }
 
-const ICONS: Record<string, string> = {
-  Workspace: 'W',
-  Folder: 'D',
-  File: 'F',
-  Function: 'ƒ',
-  Class: 'C',
-  Interface: 'I',
-  Enum: 'E',
-  Component: 'R',
-  Route: '⇢',
-};
+const ICONS: Record<string, string> = NODE_ICONS;
 
 function NodeShell({
   data,

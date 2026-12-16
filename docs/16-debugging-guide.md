@@ -83,6 +83,9 @@ If step 6 fails → webview state/layout bug.
 | Invalid webview message | Schema drift | Update `shared/messages.ts` both usages |
 | ELK timeout → dagre | Large graph / slow layout | Expected fallback; check `layoutEngine` |
 | Prefetch vs expand race | Single worker queue | High priority should win; inspect queue order |
+| Runtime overlay shows no traces | Server not started, or app started before it | Status bar shows `CodeMap traces :<port>`; restart the app after starting the server; `sink.getStats()` in the app (`failedBatches`, `dropped`) |
+| App's traces don't appear under its route | No `routePattern` (metadata off) or param-mounted router | Use `connectExpressToCodeMap` (metadata on by default); see Known gaps in 14 |
+| `port … is already in use` on start | `codemap.runtime.server.port` taken | Set it to `0` (free port) |
 | CSS missing / unstyled | Webview CSS not built/linked | Panel loads `out/webview/main.css` (esbuild emits it from CSS imports in `index.tsx`); confirm Network tab + `npm run compile` |
 
 ---

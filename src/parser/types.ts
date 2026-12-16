@@ -106,6 +106,27 @@ export interface ResolveCallsRequest {
   }>;
 }
 
+export interface ParseSymbolsRequest {
+  type: 'parseSymbols';
+  id: string;
+  file: {
+    absolutePath: string;
+    content?: string;
+  };
+}
+
+export interface ParseSymbolsResult {
+  filePath: string;
+  symbols: SymbolInfo[];
+  error?: string;
+}
+
+export interface ParseSymbolsResponse {
+  type: 'parseSymbolsResult';
+  id: string;
+  result: ParseSymbolsResult;
+}
+
 export interface ParseResponse {
   type: 'parseResult';
   id: string;
@@ -127,8 +148,10 @@ export interface ParseErrorResponse {
 export type WorkerInbound =
   | ParseRequest
   | ParseFileRequest
+  | ParseSymbolsRequest
   | ResolveCallsRequest;
 export type WorkerOutbound =
   | ParseResponse
+  | ParseSymbolsResponse
   | ResolveCallsResponse
   | ParseErrorResponse;

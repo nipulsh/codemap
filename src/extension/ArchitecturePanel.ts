@@ -6,6 +6,10 @@ import { ExplorerService } from '../explorer/ExplorerService';
 import { WorkspaceAnalysisService } from '../analysis/WorkspaceAnalysisService';
 import type { RouteTraceDataWire } from '../../shared/routeTrace';
 import {
+  resolveRuntimeTraceRouteIds,
+  type RuntimeTraceSummaryWire,
+} from '../../shared/runtimeTrace';
+import {
   buildTraceOverlay,
   getRuntimeTraceById,
   listRuntimeTraceSummaries,
@@ -13,8 +17,11 @@ import {
 import type { StaticRouteTrace } from '../routes/types';
 import { normalizePath } from '../utils/path';
 import { isAnalysisCancelledError } from '../utils/cancellation';
-import { isSourceFile } from '../scanner/ignore';
-import { basename } from 'node:path';
+import {
+  FsEventBatcher,
+  isIgnoredFsPath,
+  type FsEvent,
+} from '../explorer/fsEventBatcher';
 
 export class ArchitecturePanel {
   public static current: ArchitecturePanel | undefined;
@@ -25,9 +32,18 @@ export class ArchitecturePanel {
   private readonly explorer: ExplorerService;
   private disposables: vscode.Disposable[] = [];
   private watcher: vscode.FileSystemWatcher | undefined;
+  /** Debounces watcher events into live-update batches. */
+  private liveBatcher: FsEventBatcher | undefined;
+  /**
+   * Serializes everything that mutates explorer state (bootstrap, refresh,
+   * user expand/collapse, live batches) so they never interleave.
+   */
+  private explorerQueue: Promise<unknown> = Promise.resolve();
+  private disposed = false;
   private busy = false;
   private routeTraceCache: RouteTraceDataWire | null = null;
   private routeAnalysisAbort: AbortController | undefined;
+  private runtimeRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 
   private constructor(
     panel: vscode.WebviewPanel,
@@ -51,6 +67,9 @@ export class ArchitecturePanel {
       }
       if (msg.patch) {
         this.bus.post({ type: 'graph:patch', payload: msg.patch });
+      }
+      if (msg.changes) {
+        this.bus.post({ type: 'graph:changes', payload: msg.changes });
       }
       if (msg.progress && msg.progress.message) {
         this.bus.post({
@@ -117,7 +136,7 @@ export class ArchitecturePanel {
         });
         return;
       }
-      await this.explorer.refresh();
+      await this.exclusive(() => this.explorer.refresh());
     } catch (err) {
       this.bus.post({
         type: 'error',
@@ -148,7 +167,7 @@ export class ArchitecturePanel {
         });
         return;
       }
-      await this.explorer.bootstrap(folders[0].uri.fsPath);
+      await this.exclusive(() => this.explorer.bootstrap(folders[0].uri.fsPath));
     } catch (err) {
       this.bus.post({
         type: 'error',
@@ -162,48 +181,51 @@ export class ArchitecturePanel {
     }
   }
 
+  /** Run an explorer mutation after every previously queued one. */
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.explorerQueue.then(fn, fn);
+    this.explorerQueue = run.catch(() => undefined);
+    return run;
+  }
+
   private setupWatcher(): void {
-    if (!vscode.workspace.workspaceFolders?.length) {
+    const folders = vscode.workspace.workspaceFolders;
+    if (!folders?.length) {
       return;
     }
+    const root = folders[0].uri.fsPath;
+    this.liveBatcher = new FsEventBatcher({
+      delayMs: 300,
+      maxWaitMs: 1500,
+      isIgnored: (path) => isIgnoredFsPath(path, root),
+      onFlush: (events) => this.applyLiveBatch(events),
+    });
     this.watcher = vscode.workspace.createFileSystemWatcher('**/*');
-    const onChange = (uri: vscode.Uri) => {
-      void this.handleFsEvent(uri);
-    };
-    this.watcher.onDidChange(onChange);
-    this.watcher.onDidCreate(onChange);
-    this.watcher.onDidDelete(onChange);
+    const batcher = this.liveBatcher;
+    this.watcher.onDidCreate((uri) => batcher.push(uri.fsPath, 'created'));
+    this.watcher.onDidChange((uri) => batcher.push(uri.fsPath, 'changed'));
+    this.watcher.onDidDelete((uri) => batcher.push(uri.fsPath, 'deleted'));
     this.disposables.push(this.watcher);
   }
 
-  private async handleFsEvent(uri: vscode.Uri): Promise<void> {
-    const path = normalizePath(uri.fsPath);
-    try {
-      const stat = await vscode.workspace.fs.stat(uri).then(
-        (s) => s,
-        () => undefined,
-      );
-      if (stat?.type === vscode.FileType.Directory) {
-        await this.explorer.onDirectoryChanged(path);
+  /** Live update: diff the graph for one debounced batch of FS events. */
+  private applyLiveBatch(events: FsEvent[]): void {
+    void this.exclusive(async () => {
+      if (this.disposed) {
         return;
       }
-      // Parent directory listing may need refresh for create/delete
-      const parent = path.includes('/')
-        ? path.slice(0, path.lastIndexOf('/'))
-        : path;
-      if (!stat) {
-        // deleted — invalidate parent folder + file
-        await this.explorer.onFileChanged(path);
-        await this.explorer.onDirectoryChanged(parent);
-        return;
+      try {
+        await this.explorer.applyFsChanges(events);
+      } catch (err) {
+        this.bus.post({
+          type: 'error',
+          payload: {
+            message: err instanceof Error ? err.message : String(err),
+            scope: 'live-update',
+          },
+        });
       }
-      if (isSourceFile(basename(path)) || basename(path).includes('.')) {
-        await this.explorer.onFileChanged(path);
-        await this.explorer.onDirectoryChanged(parent);
-      }
-    } catch {
-      // ignore watcher errors
-    }
+    });
   }
 
   private async handleWebviewMessage(
@@ -218,22 +240,22 @@ export class ArchitecturePanel {
           await this.refresh();
           break;
         case 'folder:expand':
-          await this.explorer.expandFolder(msg.payload.path);
+          await this.exclusive(() => this.explorer.expandFolder(msg.payload.path));
           break;
         case 'folder:collapse':
-          await this.explorer.collapseFolder(msg.payload.path);
+          await this.exclusive(() => this.explorer.collapseFolder(msg.payload.path));
           break;
         case 'file:expand':
-          await this.explorer.expandFile(msg.payload.path);
+          await this.exclusive(() => this.explorer.expandFile(msg.payload.path));
           break;
         case 'file:collapse':
-          await this.explorer.collapseFile(msg.payload.path);
+          await this.exclusive(() => this.explorer.collapseFile(msg.payload.path));
           break;
         case 'function:expand':
-          await this.explorer.expandFunction(msg.payload.nodeId);
+          await this.exclusive(() => this.explorer.expandFunction(msg.payload.nodeId));
           break;
         case 'function:collapse':
-          await this.explorer.collapseFunction(msg.payload.nodeId);
+          await this.exclusive(() => this.explorer.collapseFunction(msg.payload.nodeId));
           break;
         case 'node:open': {
           const uri = vscode.Uri.file(msg.payload.filePath);
@@ -314,12 +336,13 @@ export class ArchitecturePanel {
         this.routeTraceCache = {
           routes: result.routes,
           traces: result.routeTraces ?? [],
-          runtimeTraces: listRuntimeTraceSummaries(),
+          runtimeTraces: [],
         };
+        this.routeTraceCache.runtimeTraces = this.runtimeTraceSummaries();
       } else {
         this.routeTraceCache = {
           ...this.routeTraceCache,
-          runtimeTraces: listRuntimeTraceSummaries(),
+          runtimeTraces: this.runtimeTraceSummaries(),
         };
       }
 
@@ -347,13 +370,35 @@ export class ArchitecturePanel {
     }
   }
 
+  /**
+   * Completed runtime traces, with routeIds filled in from static routes by
+   * method + route template (apps in another process don't know CodeMap IDs).
+   */
+  private runtimeTraceSummaries(): RuntimeTraceSummaryWire[] {
+    return resolveRuntimeTraceRouteIds(
+      listRuntimeTraceSummaries(),
+      this.routeTraceCache?.routes ?? [],
+    );
+  }
+
   private async sendRuntimeTraceList(): Promise<void> {
     this.bus.post({
       type: 'runtimeTrace:list',
       payload: {
-        runtimeTraces: listRuntimeTraceSummaries(),
+        runtimeTraces: this.runtimeTraceSummaries(),
       },
     });
+  }
+
+  /** Called when the trace server ingests events; coalesces bursts into one UI update. */
+  notifyRuntimeTracesChanged(): void {
+    if (this.runtimeRefreshTimer) {
+      return;
+    }
+    this.runtimeRefreshTimer = setTimeout(() => {
+      this.runtimeRefreshTimer = undefined;
+      void this.sendRuntimeTraceList();
+    }, 300);
   }
 
   private async sendRuntimeTraceOverlay(
@@ -385,7 +430,12 @@ export class ArchitecturePanel {
         return;
       }
 
-      const overlay = buildTraceOverlay(staticTrace, runtimeTrace);
+      // Traces from out-of-process apps carry no routeId; the user picked the
+      // route, and resolveRuntimeTraceRouteIds matched it by method + template.
+      const overlay = buildTraceOverlay(
+        staticTrace,
+        runtimeTrace.routeId ? runtimeTrace : { ...runtimeTrace, routeId },
+      );
       this.bus.post({
         type: 'runtimeTrace:overlay',
         payload: overlay,
@@ -435,6 +485,13 @@ export class ArchitecturePanel {
 
   dispose(): void {
     ArchitecturePanel.current = undefined;
+    this.disposed = true;
+    this.liveBatcher?.dispose();
+    this.liveBatcher = undefined;
+    if (this.runtimeRefreshTimer) {
+      clearTimeout(this.runtimeRefreshTimer);
+      this.runtimeRefreshTimer = undefined;
+    }
     this.routeAnalysisAbort?.abort();
     this.routeAnalysisAbort = undefined;
     void this.explorer.dispose();

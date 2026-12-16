@@ -5,6 +5,7 @@ import {
   GraphSnapshotSchema,
   SearchResultSchema,
 } from './graph';
+import { LiveChangesSchema } from './liveChanges';
 import { RouteTraceDataSchema } from './routeTrace';
 import { TraceOverlaySchema } from './traceOverlay';
 import { RuntimeTraceSummarySchema } from './runtimeTrace';
@@ -17,6 +18,10 @@ export const ExtensionToWebviewSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('graph:patch'),
     payload: GraphPatchSchema,
+  }),
+  z.object({
+    type: z.literal('graph:changes'),
+    payload: LiveChangesSchema,
   }),
   z.object({
     type: z.literal('search:results'),

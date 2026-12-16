@@ -283,9 +283,21 @@ Private helpers: `ensureParsed`, `patch`, `trackChild`, `collectDescendants`, `r
 
 ## `src/webview/App.tsx`
 
-**Purpose:** Chrome around the graph — title, Refresh, layout engine hint, progress/error, static-analysis banner.
+**Purpose:** Chrome around the graph — title, Refresh, layout engine hint, progress/error, static-analysis banner. In architecture mode the toolbar also shows node size, edge filter, search, and the node colour legend (`NodeLegend`).
 
 **Exports:** `App`
+
+---
+
+## `src/webview/nodeLegend.ts` + `components/NodeLegend.tsx`
+
+**Purpose:** Tell the user what each block colour means. `NODE_LEGEND` lists every architecture node kind (Route is excluded; Route Trace has its own legend) with its label, CSS class, icon letter, colour word, and a one-line description. `NODE_ICONS` is the single source of node icon letters (`Nodes.tsx` uses it too).
+
+**Colours today:** green = File (and grey-green Interface), blue = Folder and Function, teal = Component, purple = Class, brown = Enum, grey = Workspace. Same-colour kinds are told apart by the icon letter (Folder `D`, Function `ƒ`).
+
+**Guarantee:** each swatch uses the node's own CSS class, so it always shows the real colour. `tests/node-legend.test.ts` reads `styles.css` and fails if a colour word stops matching the CSS (`colorFamilyOfHex`). If you change a `--cm-*` node colour, update the `color` word in `NODE_LEGEND`.
+
+**Exports:** `NODE_LEGEND`, `NODE_ICONS`, `colorFamilyOfHex`, `NodeLegend`
 
 ---
 
@@ -324,6 +336,41 @@ Private helpers: `ensureParsed`, `patch`, `trackChild`, `collectDescendants`, `r
 **Purpose:** Positioning algorithms.
 
 **Exports:** `nodeSize`, `layoutGraph`, `layoutNewNodes`, related types
+
+---
+
+## `src/runtime/transport/*` (Phase 11)
+
+### `TraceIngestServer.ts`
+
+**Role:** Loopback HTTP endpoint (`POST /v1/events`) feeding a `RuntimeEventSink` (the shared `TraceCollector`).
+**Checks, in order:** Host allowlist → no `Origin` → path → method → Bearer token (timing-safe) → `application/json` → body ≤ 1 MiB → JSON → `IngestBatchSchema` → ≤ 2000 events. A batch is ingested only if all checks pass. Responds `202 {accepted, issues}`.
+**Exports:** `TraceIngestServer` (`start`, `stop`, `getInfo`, `getStats`).
+
+### `HttpTraceSink.ts`
+
+**Role:** App-side `RuntimeEventSink` that batches and POSTs events. `ingest()` is sync and never throws; one send in flight; bounded queue; failed batch → counted as dropped.
+**Exports:** `createHttpTraceSink`, `HttpTraceSink`, `HttpTraceSinkStats`.
+
+### `endpointFile.ts`
+
+**Role:** Discovery file read/write, loopback URL guard, `resolveTraceEndpoint` (env first, then file).
+
+### `RuntimeTraceServerController.ts`
+
+**Role:** VS Code–free lifecycle: server + endpoint file, idempotent start, env snippet. Wrapped by `src/extension/runtimeServerCommands.ts`.
+
+### `protocol.ts`
+
+**Role:** Path, env var names, limits, `IngestBatchSchema`, `TraceEndpointInfo`.
+
+## `src/runtime/client/index.ts`
+
+**Role:** Public API for instrumented apps: `connectExpressToCodeMap`, `createCodeMapTraceSink` (no-op sink when no server is found), `createHttpTraceSink`, `instrumentExpress`, `withCodeMapSpan(Sync)`, `createRouteResolverFromDefinitions`.
+
+## `src/extension/runtimeServerCommands.ts`
+
+**Role:** Registers the three trace-server commands, reads `codemap.runtime.server.*`, shows the status bar item, and calls `ArchitecturePanel.notifyRuntimeTracesChanged()` (300ms debounce) after each batch.
 
 ---
 

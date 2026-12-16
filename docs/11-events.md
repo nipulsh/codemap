@@ -38,7 +38,8 @@ Who emits what, who listens, and what happens next.
 | Message | Emitted by | Handled by | Effect |
 |---------|------------|------------|--------|
 | `graph:full` | Panel (from explorer) | `useExtensionMessages` | Replace snapshot; `fullVersion++` |
-| `graph:patch` | Panel | Hook | `applyGraphPatch`; set `lastPatch` |
+| `graph:patch` | Panel | Hook | `applyGraphPatch`; set `lastPatch`; prune marks of removed nodes |
+| `graph:changes` | Panel (from `applyFsChanges`) | Hook | Merge into `changeMarks`; set `lastChangeBatch` (toast) |
 | `progress` | Panel | Hook | Status text |
 | `error` | Panel / MessageBus | Hook | Error banner |
 | `search:results` | (unused) | Hook | Ignored |
@@ -65,24 +66,22 @@ sequenceDiagram
   participant Ex as ExplorerService
   participant UI as Webview
 
-  FS->>Panel: onDidChange/Create/Delete(uri)
-  Panel->>Panel: handleFsEvent
-  alt Directory
-    Panel->>Ex: onDirectoryChanged
-  else File deleted
-    Panel->>Ex: onFileChanged + onDirectoryChanged(parent)
-  else Source/other file
-    Panel->>Ex: onFileChanged + onDirectoryChanged(parent)
-  end
-  Ex->>UI: graph:patch (if expanded)
+  FS->>Panel: onDidCreate/Change/Delete(uri)
+  Panel->>Panel: FsEventBatcher.push (debounce 300 ms, max 1.5 s)
+  Panel->>Ex: applyFsChanges(batch) via exclusive queue
+  Ex->>UI: graph:patch (one merged patch)
+  Ex->>UI: graph:changes { added, modified }
 ```
 
-| Explorer method | Cache action | Graph action if expanded |
-|-----------------|--------------|---------------------------|
-| `onFileChanged` | Invalidate FileCache + FunctionCache for path | `collapseFile` then `expandFile` |
-| `onDirectoryChanged` | Invalidate FolderCache | Remove children; `expandFolder` again |
+| Event (after coalescing) | Cache action | Graph action |
+|--------------------------|--------------|--------------|
+| `deleted` (or path missing on disk) | Invalidate folder/file/function caches | Remove every node whose `filePath` is the path or under it, plus touching edges |
+| `created` | Invalidate parent listing | Reveal: sync folders root → parent (expands collapsed ones); new source file is auto-expanded; node + symbols → `added` |
+| `changed` | Re-hash; invalidate on change | Same hash → nothing. Collapsed visible file → `modified`. Expanded file → diff symbols (new → `added`, body hash differs → `modified`, gone → removed); import edges too in `full` detail mode only. Names-only mode ignores new imports, classes, interfaces and enums |
 
-Watcher errors are swallowed in `handleFsEvent`.
+Coalescing per path inside a batch: created+changed → created, created+deleted → dropped, deleted+created → changed (atomic save).
+Per-path failures become an `error` with scope `live-update`; the rest of the batch still applies.
+`onFileChanged` / `onDirectoryChanged` remain as thin wrappers over the same diff logic.
 
 ---
 
@@ -117,6 +116,7 @@ Not VS Code events — callback from Explorer → Panel:
 |------------|-----------------|
 | `full` | `graph:full` |
 | `patch` | `graph:patch` |
+| `changes` | `graph:changes` |
 | `progress` | `progress` |
 | `error` | `error` |
 

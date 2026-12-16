@@ -20,7 +20,9 @@
     "Other",
     "Visualization"
   ],
-  "activationEvents": [],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
@@ -47,6 +49,18 @@
       {
         "command": "codemap.openRouteTrace",
         "title": "CodeMap: Open Route Trace"
+      },
+      {
+        "command": "codemap.startRuntimeTraceServer",
+        "title": "CodeMap: Start Runtime Trace Server"
+      },
+      {
+        "command": "codemap.stopRuntimeTraceServer",
+        "title": "CodeMap: Stop Runtime Trace Server"
+      },
+      {
+        "command": "codemap.copyRuntimeTraceEnv",
+        "title": "CodeMap: Copy Runtime Trace Env Vars"
       }
     ],
     "configuration": {
@@ -71,6 +85,18 @@
           "type": "boolean",
           "default": true,
           "description": "Generate condensed agent-optimized context output."
+        },
+        "codemap.runtime.server.autoStart": {
+          "type": "boolean",
+          "default": false,
+          "description": "Start the loopback runtime trace server when VS Code starts, so instrumented apps can send traces to the Runtime Overlay."
+        },
+        "codemap.runtime.server.port": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Port for the runtime trace server (127.0.0.1 only). 0 picks a free port; apps find it through the endpoint file."
         }
       }
     }

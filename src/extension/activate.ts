@@ -1,9 +1,11 @@
 import * as vscode from 'vscode';
 import { ArchitecturePanel } from './ArchitecturePanel';
 import { registerArchitectureCommands } from './architectureCommands';
+import { registerRuntimeServerCommands } from './runtimeServerCommands';
 
 export function activate(context: vscode.ExtensionContext): void {
   registerArchitectureCommands(context);
+  registerRuntimeServerCommands(context);
   context.subscriptions.push(
     vscode.commands.registerCommand('codemap.openArchitecture', () => {
       const panel = ArchitecturePanel.createOrShow(context.extensionUri);

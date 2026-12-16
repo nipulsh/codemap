@@ -35,6 +35,23 @@ const workerBuild = {
   logLevel: 'info',
 };
 
+/**
+ * Runtime client for instrumented apps (Phase 11): out/runtime/index.js.
+ * Express is only a type import, so nothing of it is bundled.
+ * @type {import('esbuild').BuildOptions}
+ */
+const runtimeClientBuild = {
+  entryPoints: [join(__dirname, 'src', 'runtime', 'client', 'index.ts')],
+  bundle: true,
+  outfile: join(__dirname, 'out', 'runtime', 'index.js'),
+  external: ['express'],
+  format: 'cjs',
+  platform: 'node',
+  target: 'node18',
+  sourcemap: true,
+  logLevel: 'info',
+};
+
 /** @type {import('esbuild').BuildOptions} */
 const webviewBuild = {
   entryPoints: [join(__dirname, 'src', 'webview', 'index.tsx')],
@@ -58,6 +75,7 @@ async function buildAll() {
     const contexts = await Promise.all([
       esbuild.context(extensionBuild),
       esbuild.context(workerBuild),
+      esbuild.context(runtimeClientBuild),
       esbuild.context(webviewBuild),
     ]);
     await Promise.all(contexts.map((ctx) => ctx.watch()));
@@ -66,6 +84,7 @@ async function buildAll() {
     await Promise.all([
       esbuild.build(extensionBuild),
       esbuild.build(workerBuild),
+      esbuild.build(runtimeClientBuild),
       esbuild.build(webviewBuild),
     ]);
   }

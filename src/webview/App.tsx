@@ -7,6 +7,7 @@ import {
 } from './hooks/useExtensionMessages';
 import { NODE_SIZES, type NodeSize } from './layout/nodeSizes';
 import { EDGE_FILTER_OPTIONS, type EdgeFilter } from './edgeFilter';
+import { NodeLegend } from './components/NodeLegend';
 
 export function App() {
   const {
@@ -29,7 +30,13 @@ export function App() {
     refreshRuntimeTraces,
     selectRuntimeTrace,
     clearRuntimeOverlay,
+    changeMarks,
+    lastChangeBatch,
+    markNodeSeen,
+    clearChangeMarks,
+    dismissChangeBatch,
   } = useExtensionMessages();
+  const markedCount = changeMarks.size;
 
   const [nodeSize, setNodeSize] = useState<NodeSize>('medium');
   const [edgeFilter, setEdgeFilter] = useState<EdgeFilter>('all');
@@ -66,6 +73,16 @@ export function App() {
         >
           {routeTraceLoading ? 'Loading routes…' : 'Route Trace'}
         </button>
+        {viewMode === 'architecture' && markedCount > 0 ? (
+          <button
+            type="button"
+            className="cm-btn cm-btn-secondary cm-btn-live-clear"
+            onClick={clearChangeMarks}
+            title="Remove the new / modified highlights"
+          >
+            Clear highlights ({markedCount})
+          </button>
+        ) : null}
         {viewMode === 'architecture' ? (
           <>
             <div className="cm-size-group" role="group" aria-label="Node size">
@@ -116,6 +133,7 @@ export function App() {
                 </button>
               ) : null}
             </label>
+            <NodeLegend />
           </>
         ) : null}
         {layoutEngine ? (
@@ -157,6 +175,10 @@ export function App() {
             nodeSize={nodeSize}
             edgeFilter={edgeFilter}
             searchQuery={searchQuery}
+            changeMarks={changeMarks}
+            changeBatch={lastChangeBatch}
+            onNodeSeen={markNodeSeen}
+            onDismissChangeBatch={dismissChangeBatch}
           />
         ) : (
           <div className="cm-empty">

@@ -30,7 +30,13 @@ import {
   kindToNodeType,
   type ArchitectureNodeData,
 } from './Nodes';
-import { postToExtension } from '../hooks/useExtensionMessages';
+import { postToExtension, type LiveChangeBatch } from '../hooks/useExtensionMessages';
+import type { ChangeMarks } from '../../../shared/liveChanges';
+import {
+  applyChangeMarkClasses,
+  planIncrementalLayout,
+  summarizeChangeBatch,
+} from '../liveChangeMarks';
 import type { TraceLayoutNode } from '../routeTrace/layoutTraceByDepth';
 
 const nodeTypes: NodeTypes = {
@@ -58,7 +64,16 @@ interface Props {
   nodeSize?: NodeSize;
   edgeFilter?: EdgeFilter;
   searchQuery?: string;
+  /** Live-update marks: added → neon green border, modified → amber. */
+  changeMarks?: ChangeMarks;
+  /** Latest live batch, shown as a "N new — Jump" toast. */
+  changeBatch?: LiveChangeBatch | null;
+  /** Clicking a marked node clears its mark. */
+  onNodeSeen?: (nodeId: string) => void;
+  onDismissChangeBatch?: () => void;
 }
+
+const NO_MARKS: ChangeMarks = new Map();
 
 function ArchitectureGraphInner({
   snapshot,
@@ -73,6 +88,10 @@ function ArchitectureGraphInner({
   nodeSize: nodeSizeProp = 'medium',
   edgeFilter = 'all',
   searchQuery = '',
+  changeMarks = NO_MARKS,
+  changeBatch = null,
+  onNodeSeen,
+  onDismissChangeBatch,
 }: Props) {
   const [layoutNodes, setLayoutNodes, onNodesChange] = useNodesState<Node>([]);
   const [layoutEdges, setLayoutEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -249,10 +268,10 @@ function ArchitectureGraphInner({
       return;
     }
 
-    const newNodeIds = new Set(
-      (lastPatch.upsertNodes ?? [])
-        .map((n) => n.id)
-        .filter((id) => !positionsRef.current.has(id)),
+    // Whole-snapshot diff: several patches can land in one React batch.
+    const { newIds: newNodeIds, staleIds } = planIncrementalLayout(
+      positionsRef.current,
+      snapshot.nodes.map((n) => n.id),
     );
     const newNodes = snapshot.nodes.filter((n) => newNodeIds.has(n.id));
 
@@ -264,7 +283,7 @@ function ArchitectureGraphInner({
       nodeSizeProp,
     );
 
-    for (const id of lastPatch.removeNodeIds ?? []) {
+    for (const id of staleIds) {
       updatedPositions.delete(id);
     }
 
@@ -361,8 +380,11 @@ function ArchitectureGraphInner({
     if (traceMode) {
       return hoveredNodes;
     }
-    return applySearchToNodes(hoveredNodes, searchQuery);
-  }, [hoveredNodes, searchQuery, traceMode]);
+    return applyChangeMarkClasses(
+      applySearchToNodes(hoveredNodes, searchQuery),
+      changeMarks,
+    );
+  }, [hoveredNodes, searchQuery, traceMode, changeMarks]);
 
   const edges = useMemo(() => {
     if (!hoveredNodeId || traceMode) {
@@ -451,9 +473,35 @@ function ArchitectureGraphInner({
       if (overlayMode && onNodeSelect) {
         onNodeSelect(node.id);
       }
+      if (!traceMode) {
+        onNodeSeen?.(node.id);
+      }
     },
-    [overlayMode, onNodeSelect],
+    [overlayMode, onNodeSelect, traceMode, onNodeSeen],
   );
+
+  // Live-update toast: never moves the camera on its own; "Jump" does.
+  const batchIds = useMemo(() => {
+    if (!changeBatch) {
+      return [];
+    }
+    const visible = new Set(layoutNodes.map((n) => n.id));
+    return [...changeBatch.changes.added, ...changeBatch.changes.modified].filter(
+      (id) => visible.has(id),
+    );
+  }, [changeBatch, layoutNodes]);
+
+  const onJumpToChanges = useCallback(() => {
+    if (batchIds.length === 0) {
+      return;
+    }
+    void fitView({
+      nodes: batchIds.map((id) => ({ id })),
+      padding: 0.3,
+      duration: 300,
+      maxZoom: 1.2,
+    });
+  }, [batchIds, fitView]);
 
   const legend = useMemo(
     () => (
@@ -480,6 +528,8 @@ function ArchitectureGraphInner({
             <span className="cm-legend-item cm-legend-imports">imports</span>
             <span className="cm-legend-item cm-legend-dynamic">dynamic</span>
             <span className="cm-legend-item cm-legend-async">async</span>
+            <span className="cm-legend-item cm-legend-change-added">new</span>
+            <span className="cm-legend-item cm-legend-change-modified">modified</span>
           </>
         )}
       </div>
@@ -490,6 +540,23 @@ function ArchitectureGraphInner({
   return (
     <div className="cm-graph-wrap">
       {legend}
+      {!traceMode && changeBatch && batchIds.length > 0 ? (
+        <div className="cm-live-toast" role="status" aria-live="polite">
+          <span className="cm-live-dot" aria-hidden />
+          <span>{summarizeChangeBatch(changeBatch.changes)}</span>
+          <button type="button" className="cm-btn" onClick={onJumpToChanges}>
+            Jump
+          </button>
+          <button
+            type="button"
+            className="cm-live-toast-close"
+            aria-label="Dismiss"
+            onClick={onDismissChangeBatch}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
       <ReactFlow
         nodes={nodes}
         edges={edges}

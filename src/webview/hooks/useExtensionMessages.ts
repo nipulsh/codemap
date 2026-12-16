@@ -9,6 +9,19 @@ import {
   type GraphPatch,
   type GraphSnapshot,
 } from '../../../shared/graph';
+import {
+  clearChangeMark,
+  mergeChangeMarks,
+  pruneChangeMarks,
+  type ChangeMarks,
+  type LiveChanges,
+} from '../../../shared/liveChanges';
+
+/** Latest live-update batch; `seq` changes on every batch (drives the toast). */
+export interface LiveChangeBatch {
+  seq: number;
+  changes: LiveChanges;
+}
 
 declare global {
   interface Window {
@@ -55,6 +68,11 @@ export function useExtensionMessages(): {
   refreshRuntimeTraces: () => void;
   selectRuntimeTrace: (routeId: string, traceId: string) => void;
   clearRuntimeOverlay: () => void;
+  changeMarks: ChangeMarks;
+  lastChangeBatch: LiveChangeBatch | null;
+  markNodeSeen: (nodeId: string) => void;
+  clearChangeMarks: () => void;
+  dismissChangeBatch: () => void;
 } {
   const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
   const [lastPatch, setLastPatch] = useState<GraphPatch | null>(null);
@@ -68,7 +86,18 @@ export function useExtensionMessages(): {
   const [runtimeTraces, setRuntimeTraces] = useState<RuntimeTraceSummaryWire[]>([]);
   const [runtimeOverlay, setRuntimeOverlay] = useState<TraceOverlayWire | null>(null);
   const [runtimeOverlayError, setRuntimeOverlayError] = useState<string | null>(null);
+  const [changeMarks, setChangeMarks] = useState<ChangeMarks>(() => new Map());
+  const [lastChangeBatch, setLastChangeBatch] = useState<LiveChangeBatch | null>(null);
   const readySent = useRef(false);
+
+  const markNodeSeen = useCallback((nodeId: string) => {
+    setChangeMarks((prev) => clearChangeMark(prev, nodeId));
+  }, []);
+  const clearChangeMarks = useCallback(() => {
+    setChangeMarks((prev) => (prev.size ? new Map() : prev));
+    setLastChangeBatch(null);
+  }, []);
+  const dismissChangeBatch = useCallback(() => setLastChangeBatch(null), []);
 
   const clearLastPatch = useCallback(() => setLastPatch(null), []);
 
@@ -102,13 +131,22 @@ export function useExtensionMessages(): {
     }
     const msg: ExtensionToWebview = parsed.data;
     switch (msg.type) {
-      case 'graph:full':
+      case 'graph:full': {
+        const ids = new Set(msg.payload.nodes.map((n) => n.id));
+        setChangeMarks((prev) => pruneChangeMarks(prev, ids));
         setSnapshot(msg.payload);
         setLastPatch(null);
         setFullVersion((v) => v + 1);
         setProgress(null);
         setError(null);
         break;
+      }
+      case 'graph:changes': {
+        const changes = msg.payload;
+        setChangeMarks((prev) => mergeChangeMarks(prev, changes));
+        setLastChangeBatch((prev) => ({ seq: (prev?.seq ?? 0) + 1, changes }));
+        break;
+      }
       case 'graph:patch':
         setSnapshot((prev) => {
           if (!prev) {
@@ -117,6 +155,19 @@ export function useExtensionMessages(): {
           return mergePatch(prev, msg.payload);
         });
         setLastPatch(msg.payload);
+        if (msg.payload.removeNodeIds.length) {
+          const removed = new Set(msg.payload.removeNodeIds);
+          for (const n of msg.payload.upsertNodes) {
+            removed.delete(n.id);
+          }
+          setChangeMarks((prev) => {
+            if (prev.size === 0) {
+              return prev;
+            }
+            const live = new Set([...prev.keys()].filter((id) => !removed.has(id)));
+            return pruneChangeMarks(prev, live);
+          });
+        }
         setProgress(null);
         break;
       case 'progress':
@@ -183,5 +234,10 @@ export function useExtensionMessages(): {
     refreshRuntimeTraces,
     selectRuntimeTrace,
     clearRuntimeOverlay,
+    changeMarks,
+    lastChangeBatch,
+    markNodeSeen,
+    clearChangeMarks,
+    dismissChangeBatch,
   };
 }

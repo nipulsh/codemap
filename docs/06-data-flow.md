@@ -102,11 +102,14 @@ Cached as `CachedFileParse` keyed by path; freshness via `contentHash`.
 
 **Function:** `ExplorerService.expandFile`
 
-| Input | Output patch |
-|-------|----------------|
-| Parsed file | Symbol nodes + `contains` edges; `imports` / `dynamicImport` edges; lazy File stubs; optional call rewires |
+Two detail modes (`ExplorerServiceOptions.fileDetail`):
 
-**Metadata examples on File node:** `expanded`, `exportNames`, `importCount`, `parseError`, `lazy`.
+| Mode | Parse | Output patch |
+|------|-------|----------------|
+| `functions` (default) | `WorkerPool.parseSymbols` (syntax only) or the fresh prefetch cache entry | Function/Component nodes (with `line`) + `contains` edges; optional call rewires. No import edges, no File stubs |
+| `full` | `WorkerPool.parseFile` (tsconfig + module resolution) | All symbol kinds + `contains` edges; `imports` / `dynamicImport` edges; lazy File stubs; optional call rewires |
+
+**Metadata on File node:** `expanded`, `parseError`, `lazy`; `exportNames` and `importCount` only in `full` mode.
 
 ---
 

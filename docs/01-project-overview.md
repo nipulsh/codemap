@@ -6,7 +6,7 @@
 
 1. Open the panel → see the workspace root and its immediate children.
 2. Double-click a folder → reveal that folder’s children.
-3. Double-click a file → parse the AST and show symbols plus import edges.
+3. Double-click a file → show its function and component names (syntax-only parse; import edges only with `fileDetail: 'full'`).
 4. Double-click a function → resolve direct callees as call edges.
 5. Ctrl/Cmd+double-click → open the file in the editor at the right line.
 
@@ -164,7 +164,7 @@ Do not assume the live panel calls `scanWorkspace` or `generateGraph` — it doe
 
 - No SQL/NoSQL database (disk JSON cache only — see [09-database.md](09-database.md))
 - No search/filter UI (schemas exist; handlers are no-ops)
-- No multi-worker pool (single worker + priority queue)
+- Worker pool: one task per worker; user work jumps ahead of background prefetch, but can still wait for a prefetch task already running
 - No saved graph / expansion session restore (only parse results persist)
 
 See [09-database.md](09-database.md), [CACHE_IMPROVEMENTS_SUMMARY.md](CACHE_IMPROVEMENTS_SUMMARY.md), and [14-design-decisions.md](14-design-decisions.md).

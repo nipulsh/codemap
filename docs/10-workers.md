@@ -47,30 +47,27 @@ Resource limit: `maxOldGenerationSizeMb` defaults to **1536**.
 ## Thread communication
 
 - **Protocol:** request/response with correlating string `id` (see [07-api-flow.md](07-api-flow.md)).
-- **Inbound types:** `parseFiles`, `parseFile`, `resolveCalls`.
-- **Outbound types:** `parseResult`, `resolveCallsResult`, `error`.
+- **Inbound types:** `parseFiles`, `parseFile`, `parseSymbols`, `resolveCalls`.
+- **Outbound types:** `parseResult`, `parseSymbolsResult`, `resolveCallsResult`, `error`.
+- `parseSymbols` is the syntax-only parse behind names-only file expand (`src/parser/parseSymbolsOnly.ts`): no tsconfig load, no module resolution.
 - **Serialization:** structured clone via `postMessage` (plain JSON-like objects).
 
 The worker script asserts `parentPort` exists; it is not meant to run as a main thread entry.
 
 ---
 
-## Pool behavior (single worker + priority queue)
+## Pool behavior (multi-worker, one task per worker)
 
-Despite the name “pool,” there is **one** worker. Concurrency = 1.
+`WorkerPool` starts `max(1, floor(cores × 0.8))` workers. Each worker runs **at most one task at a time**; everything else waits in the pool's two queues.
 
-| Priority | Who uses it | Queue behavior |
-|----------|-------------|----------------|
-| `high` (default) | User `parseFile` / `resolveCalls` | Inserted before the first `low` item |
-| `low` | `BackgroundPrefetch.parseFiles` | Appended at end |
+| Priority | Who uses it | Queue |
+|----------|-------------|-------|
+| `high` | User `parseFile` / `parseSymbols` / `resolveCalls` (and `parseFiles` by default) | `highPriorityQueue`, always drained first |
+| `low` | `BackgroundPrefetch.parseFiles` | `lowPriorityQueue` |
 
-`pump()`:
+`processQueue()` hands the next task (high first) to an **idle** worker and stops when none is idle. When a response arrives the worker is idle again and `processQueue()` runs.
 
-1. If busy or queue empty → return.
-2. Dequeue one item.
-3. `ensureWorker()`, set `busy`, store pending by id, `postMessage`.
-
-When a response arrives → resolve/reject → `busy = false` → `pump()` again.
+**Why one task per worker (fixed Dec 2026):** workers parse synchronously. The old dispatcher posted every task to the "least busy" worker even when all were busy, so background prefetch piled up in the workers' own message ports and a user click queued *behind* it: the priority queues never held anything (`stats().queuedLow` was always 0). A user task can now wait at most for the task already running on a worker (`tests/worker-pool-priority.test.ts`).
 
 ---
 

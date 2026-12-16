@@ -5,6 +5,8 @@ import type {
   FileParseResult,
   ParseFileRequest,
   ParseRequest,
+  ParseSymbolsRequest,
+  ParseSymbolsResult,
   ResolveCallsRequest,
   ResolveCallsResult,
   WorkerOutbound,
@@ -22,6 +24,10 @@ export interface ParseFileInput {
   workspaceRoot: string;
   file: { absolutePath: string; content?: string };
   tsconfigs: Array<{ configPath: string; baseDir: string }>;
+}
+
+export interface ParseSymbolsInput {
+  file: { absolutePath: string; content?: string };
 }
 
 export interface ResolveCallsInput {
@@ -57,6 +63,13 @@ type Pending =
       reject: (err: Error) => void;
       priority: 'high' | 'low';
       request: ParseRequest | ParseFileRequest;
+    }
+  | {
+      kind: 'symbols';
+      resolve: (result: ParseSymbolsResult) => void;
+      reject: (err: Error) => void;
+      priority: 'high' | 'low';
+      request: ParseSymbolsRequest;
     }
   | {
       kind: 'resolve';
@@ -147,6 +160,8 @@ export class WorkerPool {
         pending.reject(new Error(msg.message));
       } else if (msg.type === 'parseResult' && pending.kind === 'parse') {
         pending.resolve(msg.results);
+      } else if (msg.type === 'parseSymbolsResult' && pending.kind === 'symbols') {
+        pending.resolve(msg.result);
       } else if (
         msg.type === 'resolveCallsResult' &&
         pending.kind === 'resolve'
@@ -267,16 +282,19 @@ export class WorkerPool {
     }
   }
 
+  /**
+   * An idle worker, or null when every worker is busy. Workers parse
+   * synchronously, so posting a second task to a busy worker would queue it in
+   * that worker's message port, where a later high-priority task can't pass it.
+   * Waiting tasks therefore stay in the pool's own priority queues.
+   */
   private getLeastBusyWorker(): Worker | null {
-    if (this.workers.length === 0) {
-      return null;
+    for (const worker of this.workers) {
+      if ((this.workerTaskCount.get(worker) ?? 0) === 0) {
+        return worker;
+      }
     }
-
-    return this.workers.reduce((minWorker, currentWorker) => {
-      const minCount = this.workerTaskCount.get(minWorker) ?? 0;
-      const currentCount = this.workerTaskCount.get(currentWorker) ?? 0;
-      return currentCount < minCount ? currentWorker : minWorker;
-    });
+    return null;
   }
 
   private assignTaskToWorker(worker: Worker, task: Pending): void {
@@ -362,6 +380,26 @@ export class WorkerPool {
             },
           );
         },
+        reject,
+        priority: 'high',
+        request,
+      });
+    });
+  }
+
+  /** Syntax-only symbol list for one file (no tsconfig, no module resolution). */
+  parseSymbols(input: ParseSymbolsInput): Promise<ParseSymbolsResult> {
+    const id = String(this.nextId++);
+    const request: ParseSymbolsRequest = {
+      type: 'parseSymbols',
+      id,
+      file: input.file,
+    };
+
+    return new Promise((resolve, reject) => {
+      this.enqueue({
+        kind: 'symbols',
+        resolve,
         reject,
         priority: 'high',
         request,

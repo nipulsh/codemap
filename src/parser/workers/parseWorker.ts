@@ -1,5 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { parseFile, parseFiles, resolveCalls } from '../extractImports';
+import { parseSymbolsOnly } from '../parseSymbolsOnly';
 import type { WorkerInbound, WorkerOutbound } from '../types';
 
 if (!parentPort) {
@@ -27,6 +28,16 @@ port.on('message', (msg: WorkerInbound) => {
         type: 'parseResult',
         id: msg.id,
         results: [result],
+      };
+      port.postMessage(response);
+      return;
+    }
+
+    if (msg.type === 'parseSymbols') {
+      const response: WorkerOutbound = {
+        type: 'parseSymbolsResult',
+        id: msg.id,
+        result: parseSymbolsOnly(msg.file),
       };
       port.postMessage(response);
       return;
