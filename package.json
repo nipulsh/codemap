@@ -16,6 +16,22 @@
   "engines": {
     "vscode": "^1.101.0"
   },
+  "icon": "resources/icon.png",
+  "galleryBanner": {
+    "color": "#1b1d2b",
+    "theme": "dark"
+  },
+  "keywords": [
+    "architecture",
+    "dependency graph",
+    "call graph",
+    "react",
+    "nextjs",
+    "typescript",
+    "express",
+    "route trace",
+    "visualization"
+  ],
   "categories": [
     "Other",
     "Visualization"
