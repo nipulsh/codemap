@@ -344,6 +344,9 @@ export class WorkspaceAnalysisService {
         imports: parsed?.imports ?? [],
         exports: parsed?.exports ?? [],
         symbols: parsed?.symbols ?? [],
+        methods: (parsed?.declarations ?? [])
+          .filter((d) => d.kind === 'Method' && d.qualifiedName.includes('.'))
+          .map((d) => ({ name: d.qualifiedName, line: d.line })),
         dependencyPaths: parsed?.dependencyPaths ?? [],
         dynamicImportPaths: parsed?.dynamicImportPaths ?? [],
         parseError: parsed?.error,

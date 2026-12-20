@@ -16,7 +16,7 @@ The extension host owns scanning, parsing, and caches. [`ArchitecturePanel`](../
 flowchart LR
   Host[Extension Host] --> Explorer[ExplorerService]
   Explorer --> Caches[Folder / File / Function caches]
-  Caches --> Disk[FileSystemDiskCache]
+  Caches --> Disk[SQLite symbol index]
   Explorer --> Pool[WorkerPool]
   Pool --> Worker[parseWorker]
   Explorer --> Bus[MessageBus]
@@ -36,7 +36,7 @@ flowchart LR
 | 6 | [06-data-flow.md](06-data-flow.md) | You need to follow data transformations |
 | 7 | [07-api-flow.md](07-api-flow.md) | You work on commands or messages |
 | 8 | [08-state-management.md](08-state-management.md) | You need to know where state lives |
-| 9 | [09-database.md](09-database.md) | You wonder about storage / disk cache |
+| 9 | [09-database.md](09-database.md) | You wonder about storage / the SQLite symbol index |
 | 10 | [10-workers.md](10-workers.md) | You debug parsing or worker crashes |
 | 11 | [11-events.md](11-events.md) | You need emitter → listener maps |
 | 12 | [12-function-reference.md](12-function-reference.md) | You need API-level detail |
@@ -77,7 +77,7 @@ flowchart LR
 
 - **Safer:** styles (`src/webview/styles.css`), custom node shells (`Nodes.tsx`), ignore rules (`scanner/ignore.ts`), layout tuning (`autoLayout.ts`), docs.
 - **Touch carefully:** shared Zod schemas, `ExplorerService`, `ArchitecturePanel`, worker IPC types.
-- **Stubs / unused:** empty files under `scanner/` (`detector`, `fileWalker`, …), `commands/scanProject.ts`, `utils/fs.ts`. `NoOpDiskCache` exists for tests; live path uses `FileSystemDiskCache` via `FileCache`.
+- **Stubs / unused:** empty files under `scanner/` (`detector`, `fileWalker`, …), `commands/scanProject.ts`, `utils/fs.ts`. `NoOpDiskCache` exists for tests; live path uses `SqliteParseStore` via `FileCache`.
 - **Cache notes:** [CACHE_IMPROVEMENTS_SUMMARY.md](CACHE_IMPROVEMENTS_SUMMARY.md)
 
 ## Two pipelines (do not confuse them)

@@ -27,10 +27,20 @@ Schemas: [`shared/messages.ts`](../shared/messages.ts).
 |--------|---------|------|
 | `graph:full` | `GraphSnapshot` | Bootstrap / refresh root replace |
 | `graph:patch` | `GraphPatch` | Expand/collapse/FS updates (one merged patch per live batch) |
+| `git:status` | `GitStatusPayload` `{ available, files: [{ path, status }] (≤ 5000), truncated? }` ([`shared/liveChanges.ts`](../shared/liveChanges.ts)) | After bootstrap / refresh / resend and when `GitStatusService` sees a different status (file changes, `.git/index` / `HEAD`, window focus, workspace trust). `available: false` = not a repo, untrusted or git missing |
 | `graph:changes` | `LiveChanges` `{ added: string[], modified: string[] }` ([`shared/liveChanges.ts`](../shared/liveChanges.ts)) | After each live-update batch's patch — node ids to highlight |
 | `progress` | `{ message, percent? }` | Loading / parsing status |
 | `error` | `{ message, scope }` | Failures (scanner, panel, message-bus, …) |
 | `search:results` | `SearchResult[]` | **Schema ready; UI ignores** |
+| `index:status` | `{ available, reason?, indexed, total, running }` ([`shared/symbolIndex.ts`](../shared/symbolIndex.ts)) | Index availability + idle indexing progress |
+| `index:results` | `{ query, results: IndexSearchResult[] }` | Answer to `index:search` (webview drops answers to outdated queries) |
+| `trace:result` | `{ requestId, nodeId, imports: TraceRef[], importedBy: TraceRef[], scanned, partial, error? }` | Answer to `trace:query` (webview drops answers with an older `requestId`) |
+| `index:cleaned` | `{ removedHistory, removedMissingFiles, removedRecords, reindexQueued }` | After Clean |
+| `graph:focus` | `{ nodeId }` | Center on a revealed search result once it is laid out |
+| `routeTrace:data` | `RouteTraceData` (`routes`, `traces`, `runtimeTraces?`, `functions?`: function catalog for the **Functions** tab) | Answer to `routeTrace:request` |
+| `variableCatalog:data` | `{ variables: VariableCatalogEntry[], scanned, error? }` ([`shared/variableFlow.ts`](../shared/variableFlow.ts)) | Answer to `variableCatalog:request`; replaces the Variables list (webview clears its trace cache) |
+| `variableFlow:data` | `{ requestId, trace: VariableFlowTrace }` ([`shared/variableFlow.ts`](../shared/variableFlow.ts)); `trace.error` for a key not in the list | Answer to `variableFlow:request` (older `requestId`s dropped) |
+| `functionFlow:data` | `{ requestId, trace: StaticFunctionTrace }` ([`shared/routeTrace.ts`](../shared/routeTrace.ts)); `trace.error` set for unknown file / function | Answer to `functionFlow:request` (webview drops answers with an older `requestId`) |
 
 #### Example: full graph
 
@@ -87,18 +97,28 @@ Schemas: [`shared/messages.ts`](../shared/messages.ts).
 
 | `type` | Payload | Handler |
 |--------|---------|---------|
-| `ready` | — | `bootstrap()` |
+| `ready` | — | `onWebviewReady()`: graph already built for this workspace → `ExplorerService.resend()` (same graph + index status, nothing cleared); else `bootstrap()` |
 | `graph:refresh` | — | `refresh()` |
 | `folder:expand` | `{ path }` | `expandFolder` |
 | `folder:collapse` | `{ path }` | `collapseFolder` |
 | `file:expand` | `{ path }` | `expandFile` |
+| `trace:query` | `{ nodeId, requestId }` | `ExplorerService.traceImports` (whole-workspace import search; not in the action queue) |
 | `file:collapse` | `{ path }` | `collapseFile` |
 | `function:expand` | `{ nodeId }` | `expandFunction` |
 | `function:collapse` | `{ nodeId }` | `collapseFunction` |
 | `node:open` | `{ filePath, line? }` | Open document + jump |
+| `files:reveal` | `{ paths }` (≤ 20, each 1–4096 chars) | First click on a changed file (auto trace): `ExplorerService.revealFiles` in the action queue — opens collapsed folders, then parses each file so its import arrows draw. Paths outside the workspace, missing or non-source are skipped; no change marks |
+| `file:summarize` | `{ filePath, symbol?: { name (1–512), line? } }` (path 1–4096 chars) | Graph right-click → **Summarize** (file; or one function / component / class / method with `symbol`): path resolved, refused with `error` (scope `summary`) unless inside a workspace folder (`isInside`), then runs `codemap.summarizeFile` with the uri and `symbol` |
 | `node:select` | `{ nodeId }` | **No-op** |
-| `search:query` | `{ query }` | **No-op** |
+| `search:query` | `{ query }` | **No-op** (superseded by `index:search`) |
+| `index:search` | `{ query }` (≤ 200 chars) | `SymbolIndexController` → `SymbolIndex.search` |
+| `index:clean` | — | `SymbolIndexController.clean` |
+| `symbol:reveal` | `{ filePath, qualifiedName, kind, line }` | Workspace paths only → `ExplorerService.revealSymbol` + open editor at the index's current line |
 | `filter:update` | `FilterState` | **No-op** |
+| `routeTrace:request` | — | Workspace analysis (routes + call chains) → `routeTrace:data` |
+| `variableCatalog:request` | — | Fresh `VariableFlowService` from the route analysis inputs (runs the analysis first if needed), `catalogAsync` (aborts an older build) → `variableCatalog:data` |
+| `variableFlow:request` | `{ requestId, key (1–4696), maxDepth? (1–20) }` | `VariableFlowService.trace` (only keys from the current list; depth clamped) → `variableFlow:data` |
+| `functionFlow:request` | `{ requestId, filePath (≤ 4096), functionName (1–512), maxDepth? (1–20) }` | `FunctionFlowService.trace` (workspace files and Function/Component symbols only; depth clamped) → `functionFlow:data` |
 
 #### Example: expand folder
 

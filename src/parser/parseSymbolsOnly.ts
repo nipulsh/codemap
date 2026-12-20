@@ -2,11 +2,14 @@ import * as ts from 'typescript';
 import { readFileSync } from 'node:fs';
 import { normalizePath } from '../utils/path';
 import { extractSymbols } from './extractSymbols';
+import { extractDeclarations, type Declaration } from './extractDeclarations';
 import type { SymbolInfo } from './types';
 
 export interface SymbolsOnlyResult {
   filePath: string;
   symbols: SymbolInfo[];
+  /** Everything declared in the file, for the symbol index. */
+  declarations?: Declaration[];
   error?: string;
 }
 
@@ -61,6 +64,7 @@ export function parseSymbolsOnly(file: {
     return {
       filePath,
       symbols: extractSymbols(sourceFile),
+      declarations: extractDeclarations(sourceFile),
       error: syntaxError
         ? ts.flattenDiagnosticMessageText(syntaxError.messageText, '\n')
         : undefined,

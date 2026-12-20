@@ -1,4 +1,13 @@
-import type { ChangeMark, ChangeMarks, LiveChanges } from '../../shared/liveChanges';
+import {
+  folderGitStatuses,
+  gitKey,
+  type ChangeMark,
+  type ChangeMarks,
+  GIT_FILE_STATUSES,
+  type GitFileStatus,
+  type GitStatusFile,
+  type LiveChanges,
+} from '../../shared/liveChanges';
 
 /** CSS classes for live-update marks (see liveChanges.css). */
 export const CHANGE_MARK_CLASS: Record<ChangeMark, string> = {
@@ -30,6 +39,68 @@ export function applyChangeMarkClasses<T extends { id: string; className?: strin
       ...node,
       className: node.className ? `${node.className} ${cls}` : cls,
     };
+  });
+  return touched ? out : nodes;
+}
+
+export const GIT_STATUS_LABEL: Record<GitFileStatus, string> = {
+  untracked: 'new (untracked)',
+  added: 'added (staged)',
+  modified: 'modified',
+  staged: 'staged change',
+  renamed: 'renamed',
+  deleted: 'deleted',
+  conflicted: 'conflict',
+};
+
+/** Legend entries for the Git statuses on screen, in a fixed order. */
+export function gitLegendItems(files: readonly GitStatusFile[]): { status: GitFileStatus; label: string }[] {
+  const present = new Set(files.map((f) => f.status));
+  return GIT_FILE_STATUSES.filter((s) => present.has(s)).map((status) => ({ status, label: GIT_STATUS_LABEL[status] }));
+}
+
+/**
+ * Append Git status border classes (`cm-git cm-git-<status>`). Every changed
+ * file on the graph shows its own status. A closed folder (`cm-git-dir`,
+ * dashed) shows the strongest status below it; an open one only for changes
+ * the graph does not show under it (hidden files), like VS Code's error
+ * colours. Symbols and the workspace root are not decorated. Returns the
+ * input array when nothing applies.
+ */
+export function applyGitStatusClasses<
+  T extends { id: string; className?: string; data: Record<string, unknown> },
+>(nodes: T[], files: readonly GitStatusFile[], workspaceRoot: string | undefined): T[] {
+  if (files.length === 0 || !workspaceRoot) {
+    return nodes;
+  }
+  const fileStatus = new Map(files.map((f) => [gitKey(f.path), f.status]));
+  // What the graph shows: open folders pass their colour to visible children (like VS Code's error colours).
+  const shown = new Set<string>();
+  const expanded = new Set<string>();
+  for (const n of nodes) {
+    const path = n.data.filePath;
+    if (typeof path === 'string' && (n.data.kind === 'File' || n.data.kind === 'Folder')) {
+      shown.add(gitKey(path));
+      if (n.data.kind === 'Folder' && n.data.expanded === true) {
+        expanded.add(gitKey(path));
+      }
+    }
+  }
+  const folderStatus = folderGitStatuses(files, workspaceRoot, { shown, expanded });
+  let touched = false;
+  const out = nodes.map((node) => {
+    const kind = node.data.kind;
+    const path = node.data.filePath;
+    if (typeof path !== 'string' || (kind !== 'File' && kind !== 'Folder')) {
+      return node;
+    }
+    const status = kind === 'File' ? fileStatus.get(gitKey(path)) : folderStatus.get(gitKey(path));
+    if (!status) {
+      return node;
+    }
+    touched = true;
+    const cls = kind === 'File' ? `cm-git cm-git-${status}` : `cm-git cm-git-dir cm-git-${status}`;
+    return { ...node, className: node.className ? `${node.className} ${cls}` : cls };
   });
   return touched ? out : nodes;
 }

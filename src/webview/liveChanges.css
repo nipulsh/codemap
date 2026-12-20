@@ -93,3 +93,48 @@
 .cm-btn-live-clear {
   border: 1px solid var(--cm-change-added);
 }
+
+/*
+ * Git status borders (git:status). One colour per status; they last until the
+ * change is committed. Higher specificity than the live marks above, so Git
+ * owns the border colour and a live mark keeps only its glow.
+ * Folders: dashed, in the strongest status inside them while closed; once
+ * opened the colour moves to the files / closed subfolders shown (like VS Code
+ * error colours), except for changes in files the graph hides.
+ */
+:root {
+  --cm-git-untracked: #3fb950; /* green: new, not in Git yet */
+  --cm-git-added: #2dd4bf; /* teal: new, staged */
+  --cm-git-modified: #f0883e; /* orange */
+  --cm-git-staged: #58a6ff; /* blue: change staged, nothing unstaged */
+  --cm-git-renamed: #a371f7; /* purple */
+  --cm-git-deleted: #f85149; /* red */
+  --cm-git-conflicted: #ff4fd8; /* magenta */
+}
+
+.react-flow__node.cm-git-untracked { --cm-git-color: var(--cm-git-untracked); }
+.react-flow__node.cm-git-added { --cm-git-color: var(--cm-git-added); }
+.react-flow__node.cm-git-modified { --cm-git-color: var(--cm-git-modified); }
+.react-flow__node.cm-git-staged { --cm-git-color: var(--cm-git-staged); }
+.react-flow__node.cm-git-renamed { --cm-git-color: var(--cm-git-renamed); }
+.react-flow__node.cm-git-deleted { --cm-git-color: var(--cm-git-deleted); }
+.react-flow__node.cm-git-conflicted { --cm-git-color: var(--cm-git-conflicted); }
+
+.react-flow__node.cm-git.cm-git .cm-node {
+  border: 2px solid var(--cm-git-color);
+}
+
+.react-flow__node.cm-git.cm-git-dir .cm-node {
+  border-style: dashed;
+}
+
+.cm-legend-git {
+  border-width: 2px;
+}
+.cm-legend-git-untracked { border-color: var(--cm-git-untracked); }
+.cm-legend-git-added { border-color: var(--cm-git-added); }
+.cm-legend-git-modified { border-color: var(--cm-git-modified); }
+.cm-legend-git-staged { border-color: var(--cm-git-staged); }
+.cm-legend-git-renamed { border-color: var(--cm-git-renamed); }
+.cm-legend-git-deleted { border-color: var(--cm-git-deleted); }
+.cm-legend-git-conflicted { border-color: var(--cm-git-conflicted); }

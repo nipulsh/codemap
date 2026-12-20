@@ -48,8 +48,9 @@ Resource limit: `maxOldGenerationSizeMb` defaults to **1536**.
 
 - **Protocol:** request/response with correlating string `id` (see [07-api-flow.md](07-api-flow.md)).
 - **Inbound types:** `parseFiles`, `parseFile`, `parseSymbols`, `resolveCalls`.
-- **Outbound types:** `parseResult`, `parseSymbolsResult`, `resolveCallsResult`, `error`.
-- `parseSymbols` is the syntax-only parse behind names-only file expand (`src/parser/parseSymbolsOnly.ts`): no tsconfig load, no module resolution.
+- **Outbound types:** `ready` (once, after module load), `parseResult`, `parseSymbolsResult`, `resolveCallsResult`, `error`.
+- `parseSymbols` is a syntax-only parse (`src/parser/parseSymbolsOnly.ts`): no tsconfig load, no module resolution. The explorer no longer uses it for file expand (decision 13, revised), since file expand needs import edges.
+- Every parse (`parseFile`, `parseFiles`, `parseSymbols`) also returns `declarations` (`src/parser/extractDeclarations.ts`) for the SQLite symbol index; the graph keeps using `symbols`.
 - **Serialization:** structured clone via `postMessage` (plain JSON-like objects).
 
 The worker script asserts `parentPort` exists; it is not meant to run as a main thread entry.
@@ -58,7 +59,11 @@ The worker script asserts `parentPort` exists; it is not meant to run as a main 
 
 ## Pool behavior (multi-worker, one task per worker)
 
-`WorkerPool` starts `max(1, floor(cores × 0.8))` workers. Each worker runs **at most one task at a time**; everything else waits in the pool's two queues.
+`WorkerPool` allows up to `max(1, floor(cores × 0.8))` workers but **starts one**. Another starts only while tasks are waiting and no worker is still booting; a worker counts as booted when it posts `{ type: 'ready' }` (sent after TypeScript is loaded) or any reply. An idle pool stays at one worker. Each worker runs **at most one task at a time**; everything else waits in the pool's two queues.
+
+**Start watchdog + events:** each worker must load within `startTimeoutMs` (default 20 s). If not, the pool emits `startTimeout`, rejects that worker's tasks with "Parser worker did not start within 20 s…", terminates and replaces it. The timer lives on the extension host thread, so when it fires it first yields one turn (`setImmediate`) to let a queued `ready` be delivered: Node runs due timers before worker messages, and a host thread busy past the deadline used to kill healthy workers (19 Dec 2026). `onEvent` reports `spawn`, `ready` (boot ms), `grow`, `task`, `done` (ms, ok/error), `startTimeout`, `exit`; listener errors are swallowed (`tests/worker-pool-diagnostics.test.ts`).
+
+**Why staggered (Dec 2026):** starting all 9 workers at once made them load TypeScript in parallel; the first parse took ~11.4 s instead of ~0.76 s with a single worker (`tests/worker-pool-startup.test.ts`).
 
 | Priority | Who uses it | Queue |
 |----------|-------------|-------|

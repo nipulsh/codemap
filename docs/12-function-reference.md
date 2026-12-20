@@ -25,6 +25,7 @@ For stubs with no exports of value, see the [Stubs](#stubs--reserved) section at
 ```
 register openArchitecture → createOrShow + bootstrap
 register refreshGraph → refresh OR createOrShow + bootstrap
+registerSummaryCommands → codemap.summarizeFile(uri, symbol?) → SummaryPanel.summarize(uri, parseSummarySymbol(symbol))
 ```
 
 ---
@@ -60,7 +61,7 @@ register refreshGraph → refresh OR createOrShow + bootstrap
 | **File** | ~L123 |
 | **Purpose** | Load root graph for the first workspace folder |
 | **Returns** | `Promise<void>` |
-| **Called by** | open command, `ready` message |
+| **Called by** | open command, `ready` message (first time only; later `ready` → `explorer.resend()`) |
 | **Calls** | `explorer.bootstrap` |
 | **Side effects** | Sets `busy`; may post `error` |
 
@@ -162,7 +163,7 @@ finally busy = false
 |--|--|
 | **File** | ~L251 |
 | **Purpose** | Remove descendant nodes under a folder (not workspace root) |
-| **Calls** | `collectDescendants`, `patch` |
+| **Calls** | `collectCollapse`, `patch` |
 
 ---
 
@@ -173,14 +174,14 @@ finally busy = false
 | **File** | ~L291 |
 | **Purpose** | Show a file's functions (default) or, with `fileDetail: 'full'`, all symbols + import edges; rewire calls |
 | **Parameters** | `path: string` |
-| **Calls** | `loadFileView` (→ `pool.parseSymbols` or `ensureParsed`), `makeNode`/`makeEdge`, `rewireCallsToFile`, `patch` |
+| **Calls** | `loadFileView` (→ `ensureParsed`), `makeNode`/`makeEdge`, `rewireCallsToFile`, `patch` |
 | **Side effects** | Progress messages (`Parsing <name>…`, then cleared); FileCache fill in `full` mode only; expandedFiles |
 
 **Complexity:** Dominated by the worker parse (syntax-only in the default mode) + O(symbols + deps + existing call edges) for rewire.
 
 ### `ExplorerService.loadFileView` (private)
 
-Shared by `expandFile` and live sync (`syncFileSymbols`). `functions` mode: hash the bytes, reuse a fresh FileCache entry if prefetch already parsed the file, else `pool.parseSymbols`; keep only `Function` / `Component`. `full` mode: `ensureParsed` and keep import data.
+Shared by `expandFile` and live sync (`syncFileSymbols`). Both modes call `ensureParsed` (fresh FileCache / SQLite entry reused, else `pool.parseFile`) and keep import + dynamic-import paths. `functions` mode keeps only `Function` / `Component` symbols; `full` mode keeps all symbols plus `exportNames` / `importCount`. `fileDetailMetadata` sets `emptyNote` when a file has no symbols and no imports.
 
 ---
 
@@ -190,7 +191,7 @@ Shared by `expandFile` and live sync (`syncFileSymbols`). `functions` mode: hash
 |--|--|
 | **File** | ~L406 |
 | **Purpose** | Remove symbol children and import/contains edges from a file |
-| **Calls** | `collectDescendants`, `patch` |
+| **Calls** | `collectCollapse`, `patch` |
 
 ---
 
@@ -498,7 +499,7 @@ sort and return
 
 `get`, `getAsync`, `set`, `setAsync`, `invalidate`, `clear`, `has`, **`getIfFresh(path, contentHash)`** — [`fileCache.ts`](../src/cache/fileCache.ts)
 
-Backed by `FileSystemDiskCache` for parse persistence across restarts.
+Backed by a `DiskCache` (the panel passes `SqliteParseStore`) for parse persistence across restarts; `clearMemory()` drops only the memory layer.
 
 ### `FunctionCache` methods
 
@@ -512,9 +513,21 @@ Backed by `FileSystemDiskCache` for parse persistence across restarts.
 
 `load`, `save`, `get`, `set`, `invalidate`, `clear` — interface + no-op — [`diskCache.ts`](../src/cache/diskCache.ts)
 
-### `FileSystemDiskCache`
+### `SqliteParseStore`
 
-`load`, `save`, `get`, `set`, `invalidate`, `clear` — JSON under `~/.codemap/cache`, 24h TTL — [`fsDiskCache.ts`](../src/cache/fsDiskCache.ts)
+`DiskCache` over the index database's `files.parse_json` — [`SqliteParseStore.ts`](../src/index/SqliteParseStore.ts)
+
+### `SymbolIndex`
+
+`open(path, { maxVersions, fts })`, `syncFile(path, contentHash, declarations, mtimeMs?)` → `{ added, modified, moved, deleted, skipped }`, `markPathDeleted`, `findInFile`, `history`, `search(query, { limit, kinds })`, `clean(fileExists)`, `indexedFiles`, `stats`, `getParse` / `putParse` / `invalidateParse`, `getCallees` / `setCallees` — [`SymbolIndex.ts`](../src/index/SymbolIndex.ts)
+
+### `SymbolResolver.resolve(modulePath, importedName)`
+
+→ `resolved { filePath, record }` | `module { filePath }` | `unresolved { reason }` — [`SymbolResolver.ts`](../src/index/SymbolResolver.ts)
+
+### `ExplorerService.startIndexing` / `revealSymbol` / `enqueueIndex` / `indexIdle`
+
+Idle background indexing (emits `indexStatus`); reveal a search result (expand path + file, return node id to focus); queue a re-index; wait for indexing to settle.
 
 ---
 
@@ -616,7 +629,17 @@ Backed by `FileSystemDiskCache` for parse persistence across restarts.
 | **Purpose** | React Flow wrapper (provider + inner) |
 | **Calls** | `layoutGraph`, `layoutNewNodes`, `postToExtension`, node components |
 
-**Key internal behaviors:** full layout effect; patch layout effect; `onNodeDoubleClick` expand/collapse; modifier+double-click open.
+**Key internal behaviors:** full layout effect; patch layout effect; `onNodeClick` / `onNodeDoubleClick` → `nodeGestureAction` (`src/webview/nodeGesture.ts`): click toggles folders/files, double-click toggles functions, modifier opens. `onNodeContextMenu` → "Trace imports & exports" → `onNodeTrace`; import edges pass through `applyImportVisibility` before the edge filter.
+
+---
+
+### `traceRows` / `applyImportVisibility`
+
+| | |
+|--|--|
+| **File** | [`src/webview/importTrace.ts`](../src/webview/importTrace.ts) |
+| **Purpose** | Rows of the trace panel (import lines touching a file or symbol, grouped per other file and direction); hide every import line not in the shown set, plus nodes only those lines kept |
+| **Calls** | none (pure) |
 
 ---
 
@@ -649,7 +672,7 @@ Backed by `FileSystemDiskCache` for parse persistence across restarts.
 | `src/commands/scanProject.ts` | — | Empty |
 | `src/utils/fs.ts` | — | Empty |
 
-`src/cache/diskCache.ts` and `fsDiskCache.ts` are production code (`FileCache` uses `FileSystemDiskCache`). Do not call the empty stubs above expecting production behavior.
+`src/cache/diskCache.ts` is production code (`FileCache` takes a `DiskCache`; the panel uses `SqliteParseStore`). Do not call the empty stubs above expecting production behavior.
 
 ---
 

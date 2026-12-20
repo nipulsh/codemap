@@ -5,6 +5,10 @@ import { NODE_ICONS } from '../nodeLegend';
 
 export interface ArchitectureNodeData {
   label: string;
+  /** Host note for an expanded file that added nothing (e.g. "no functions or imports"). */
+  emptyNote?: string;
+  /** A user expand is waiting for its parse (file or function). */
+  parsing?: boolean;
   kind: NodeKind;
   filePath?: string;
   line?: number;
@@ -97,6 +101,8 @@ function NodeShell({
           ✕ {data.overlayError.name ?? 'Error'}
         </span>
       ) : null}
+      <NodeParsingBadge data={data} />
+      <NodeEmptyNote data={data} />
       {data.expanded ? (
         <span className="cm-node-badge" title="Expanded">
           ▾
@@ -115,6 +121,30 @@ function NodeShell({
         position={isTraceNode ? Position.Bottom : Position.Right}
       />
     </div>
+  );
+}
+
+/** "parsing…" while a user expand waits for its worker (several nodes can show it at once). */
+export function NodeParsingBadge({ data }: { data: Pick<ArchitectureNodeData, 'parsing'> }) {
+  if (!data.parsing) {
+    return null;
+  }
+  return (
+    <span className="cm-node-badge cm-node-badge-muted cm-node-parsing" title="Parsing in the background; click a file (double-click a function) to cancel">
+      parsing…
+    </span>
+  );
+}
+
+/** "no functions or imports" on an expanded file that added nothing. */
+export function NodeEmptyNote({ data }: { data: Pick<ArchitectureNodeData, 'expanded' | 'emptyNote' | 'parsing'> }) {
+  if (!data.expanded || !data.emptyNote || data.parsing) {
+    return null;
+  }
+  return (
+    <span className="cm-node-badge cm-node-badge-muted cm-node-empty" title="Nothing to show for this file">
+      {data.emptyNote}
+    </span>
   );
 }
 

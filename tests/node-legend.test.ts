@@ -113,3 +113,31 @@ describe('Toolbar legend rendering (integration: App → NodeLegend → CSS clas
     assert.ok(html.includes(`title="Green: ${file.description}"`));
   });
 });
+
+describe('File node empty note (host metadata → Nodes)', () => {
+  it('shows the host note as a muted badge, and nothing when absent', async () => {
+    (globalThis as { React?: unknown }).React ??= React;
+    const { NodeEmptyNote } = await import('../src/webview/components/Nodes.tsx');
+    const render = (data: { expanded?: boolean; emptyNote?: string }) =>
+      renderToStaticMarkup(createElement(NodeEmptyNote, { data }));
+    const withNote = render({ expanded: true, emptyNote: 'no functions or imports' });
+    assert.match(withNote, /class="cm-node-badge cm-node-badge-muted cm-node-empty"[^>]*>no functions or imports</);
+    assert.equal(render({ expanded: true }), '');
+    assert.equal(render({ expanded: false, emptyNote: 'no functions or imports' }), '', 'collapsed: no note');
+  });
+});
+
+describe('Parsing badge (host metadata.parsing → Nodes)', () => {
+  it('shows "parsing…" while a file or function is parsing, and hides the empty note meanwhile', async () => {
+    (globalThis as { React?: unknown }).React ??= React;
+    const { NodeParsingBadge, NodeEmptyNote } = await import('../src/webview/components/Nodes.tsx');
+    const html = renderToStaticMarkup(createElement(NodeParsingBadge, { data: { parsing: true } }));
+    assert.match(html, /class="cm-node-badge cm-node-badge-muted cm-node-parsing"[^>]*>parsing…</);
+    assert.equal(renderToStaticMarkup(createElement(NodeParsingBadge, { data: { parsing: false } })), '');
+    assert.equal(
+      renderToStaticMarkup(createElement(NodeEmptyNote, { data: { expanded: true, parsing: true, emptyNote: 'no functions or imports' } })),
+      '',
+      'no "no functions" note until the parse is done',
+    );
+  });
+});

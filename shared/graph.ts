@@ -31,7 +31,7 @@ export const GraphNodeSchema = z.object({
   label: z.string(),
   filePath: z.string().optional(),
   line: z.number().optional(),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
 });
 export type GraphNode = z.infer<typeof GraphNodeSchema>;
 
@@ -40,7 +40,7 @@ export const GraphEdgeSchema = z.object({
   kind: EdgeKindSchema,
   source: z.string(),
   target: z.string(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 export type GraphEdge = z.infer<typeof GraphEdgeSchema>;
 

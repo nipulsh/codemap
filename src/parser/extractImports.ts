@@ -1,6 +1,7 @@
 import * as ts from 'typescript';
 import { readFileSync, existsSync } from 'node:fs';
 import type {
+  CalleeRef,
   ExportSpec,
   FileParseResult,
   ImportSpec,
@@ -8,7 +9,9 @@ import type {
 } from './types';
 import { normalizePath } from '../utils/path';
 import { throwIfAborted } from '../utils/cancellation';
-import { extractSymbols, resolveFunctionCallees } from './extractSymbols';
+import { extractSymbols, instanceOwners, resolveFunctionCallees } from './extractSymbols';
+import { extractDeclarations } from './extractDeclarations';
+import { extractBindingUses } from './bindingUses';
 
 interface ProjectContext {
   configPath: string;
@@ -214,16 +217,24 @@ function extractFromSourceFile(
       const specifier = node.moduleSpecifier.text;
       const resolvedPath = resolveModule(specifier, filePath, options, cache);
       const names: string[] = [];
+      const bindings: Array<{ local: string; imported: string }> = [];
       const clause = node.importClause;
       if (clause?.name) {
         names.push('default');
+        bindings.push({ local: clause.name.text, imported: 'default' });
       }
       if (clause?.namedBindings) {
         if (ts.isNamespaceImport(clause.namedBindings)) {
           names.push('*');
+          bindings.push({ local: clause.namedBindings.name.text, imported: '*' });
         } else if (ts.isNamedImports(clause.namedBindings)) {
           for (const el of clause.namedBindings.elements) {
             names.push(el.name.text);
+            bindings.push({
+              local: el.name.text,
+              imported: (el.propertyName ?? el.name).text,
+              ...(el.isTypeOnly ? { typeOnly: true } : {}),
+            });
           }
         }
       }
@@ -233,6 +244,7 @@ function extractFromSourceFile(
         kind: 'static',
         isTypeOnly: !!clause?.isTypeOnly,
         names,
+        bindings,
       });
     }
 
@@ -250,8 +262,19 @@ function extractFromSourceFile(
               fromPath,
               fromSpecifier: specifier,
               isTypeOnly: !!node.isTypeOnly || !!el.isTypeOnly,
+              sourceName: (el.propertyName ?? el.name).text,
             });
           }
+        } else if (node.exportClause && ts.isNamespaceExport(node.exportClause)) {
+          // export * as ns from '…'
+          exports.push({
+            name: node.exportClause.name.text,
+            isReExport: true,
+            fromPath,
+            fromSpecifier: specifier,
+            isTypeOnly: !!node.isTypeOnly,
+            namespace: true,
+          });
         } else {
           // export * from '…'
           exports.push({
@@ -276,6 +299,8 @@ function extractFromSourceFile(
             name: el.name.text,
             isReExport: false,
             isTypeOnly: !!node.isTypeOnly || !!el.isTypeOnly,
+            localName: (el.propertyName ?? el.name).text,
+            ...(el.name.text === 'default' ? { isDefault: true } : {}),
           });
         }
       }
@@ -287,12 +312,17 @@ function extractFromSourceFile(
       const isExport = mods?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
       if (isExport) {
         if (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) {
+          const isDefault = !!mods?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
           if (node.name) {
             exports.push({
               name: node.name.text,
               isReExport: false,
               isTypeOnly: false,
+              localName: node.name.text,
+              ...(isDefault ? { isDefault: true } : {}),
             });
+          } else if (isDefault) {
+            exports.push({ name: 'default', isReExport: false, isTypeOnly: false, isDefault: true });
           }
         } else if (ts.isVariableStatement(node)) {
           for (const decl of node.declarationList.declarations) {
@@ -313,6 +343,8 @@ function extractFromSourceFile(
         name: 'default',
         isReExport: false,
         isTypeOnly: false,
+        isDefault: true,
+        ...(ts.isIdentifier(node.expression) ? { localName: node.expression.text } : {}),
       });
     }
 
@@ -467,12 +499,16 @@ export function createParseSession(
         );
 
         const symbols = extractSymbols(sourceFile);
+        const declarations = extractDeclarations(sourceFile);
+        const bindingUses = extractBindingUses(sourceFile, imports, symbols);
 
         preliminary.set(filePath, {
           filePath,
           imports,
           exports,
           symbols,
+          declarations,
+          bindingUses,
           dependencyPaths: [],
           dynamicImportPaths,
           error: syntaxError
@@ -612,6 +648,46 @@ export function createCallResolver(
     return state;
   }
 
+  const ownersByFile = new Map<string, Map<string, string>>();
+  /**
+   * `importedName.member` where the import is an instance (`export const
+   * svc = new Svc()`, `export default new Svc()`) or a default-exported
+   * class → `Svc.member` in that file. Other callees pass through.
+   */
+  function toOwnerClass(callee: CalleeRef): CalleeRef {
+    const dot = callee.name.indexOf('.');
+    if (!callee.targetFile || dot <= 0) {
+      return callee;
+    }
+    const target = normalizePath(callee.targetFile);
+    let owners = ownersByFile.get(target);
+    if (!owners) {
+      try {
+        owners = instanceOwners(load(target, callee.targetFile).sourceFile);
+      } catch {
+        owners = new Map();
+      }
+      ownersByFile.set(target, owners);
+    }
+    const owner = owners.get(callee.name.slice(0, dot));
+    if (!owner) {
+      return callee;
+    }
+    const renamed = { ...callee, name: `${owner}${callee.name.slice(dot)}` };
+    // `export const svc = new Svc()` where Svc is imported: follow one hop.
+    const state = parsed.get(target);
+    const declaredHere = state?.sourceFile.statements.some(
+      (st) => ts.isClassDeclaration(st) && st.name?.text === owner,
+    );
+    if (state && !declaredHere) {
+      const imp = state.imports.find((i) => i.resolvedPath && i.names.includes(owner));
+      if (imp?.resolvedPath) {
+        return { ...renamed, targetFile: imp.resolvedPath };
+      }
+    }
+    return renamed;
+  }
+
   return {
     get cachedFileCount() {
       return parsed.size;
@@ -625,7 +701,7 @@ export function createCallResolver(
           functionName,
           state.imports,
           state.symbols,
-        );
+        ).map(toOwnerClass);
         return { filePath: normalized, functionName, callees };
       } catch (err) {
         return {

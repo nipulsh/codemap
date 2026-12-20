@@ -39,6 +39,29 @@ describe('listDirectory', () => {
     }
   });
 
+  it('lists test files (they are real files in the folder); hides generated .d.ts', () => {
+    const dir = join(tmpdir(), `codemap-list-tests-${Date.now()}`);
+    mkdirSync(join(dir, '__tests__'), { recursive: true });
+    writeFileSync(join(dir, 'a.test.ts'), 'export {};');
+    writeFileSync(join(dir, 'b.spec.tsx'), 'export {};');
+    writeFileSync(join(dir, 'c.integration.test.ts'), 'export {};');
+    writeFileSync(join(dir, 'types.d.ts'), 'export {};');
+    writeFileSync(join(dir, '__tests__', 'x.ts'), 'export {};');
+    try {
+      const names = listDirectory(dir, dir).files.map((f) => f.relativePath);
+      assert.ok(names.includes('a.test.ts'));
+      assert.ok(names.includes('b.spec.tsx'));
+      assert.ok(names.includes('c.integration.test.ts'));
+      assert.equal(names.includes('types.d.ts'), false, 'generated declarations stay hidden');
+      assert.deepEqual(
+        listDirectory(join(dir, '__tests__'), dir).files.map((f) => f.relativePath),
+        ['__tests__/x.ts'],
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('ignores node_modules directories', () => {
     const dir = join(tmpdir(), `codemap-list-${Date.now()}`);
     mkdirSync(join(dir, 'node_modules'), { recursive: true });

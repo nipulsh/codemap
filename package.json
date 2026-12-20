@@ -14,7 +14,7 @@
   },
   "license": "MIT",
   "engines": {
-    "vscode": "^1.85.0"
+    "vscode": "^1.101.0"
   },
   "categories": [
     "Other",
@@ -61,8 +61,38 @@
       {
         "command": "codemap.copyRuntimeTraceEnv",
         "title": "CodeMap: Copy Runtime Trace Env Vars"
+      },
+      {
+        "command": "codemap.cleanSymbolIndex",
+        "title": "CodeMap: Clean Symbol Index"
+      },
+      {
+        "command": "codemap.summarizeFile",
+        "title": "Summarize",
+        "category": "CodeMap"
       }
     ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "codemap.summarizeFile",
+          "when": "!explorerResourceIsFolder",
+          "group": "7_codemap@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "codemap.summarizeFile",
+          "group": "7_codemap@1"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "codemap.summarizeFile",
+          "group": "7_codemap@1"
+        }
+      ]
+    },
     "configuration": {
       "title": "CodeMap",
       "properties": {
@@ -110,6 +140,7 @@
     "lint": "eslint src shared tests",
     "test": "vscode-test",
     "test:unit": "tsx --test tests/**/*.test.ts",
+    "test:vscode": "node tests/vscode/run.mjs",
     "benchmark": "tsx --expose-gc tests/performance/run-all.ts",
     "benchmark:workspace": "tsx --expose-gc tests/performance/run-all.ts workspace-analysis lazy-vs-eager document-size",
     "benchmark:static": "tsx --expose-gc tests/performance/run-all.ts route-analysis call-chain graph-projection",

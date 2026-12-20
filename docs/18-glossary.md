@@ -25,7 +25,9 @@ When file A re-exports from file B, dependency resolution may “hop” one leve
 - **FolderCache** — in-memory directory listings
 - **FileCache** — parse results keyed by path + content hash; backed by disk
 - **FunctionCache** — callee lists keyed by symbol node id
-- **FileSystemDiskCache** — JSON files under `~/.codemap/cache` (24h TTL)
+- **Symbol index** — SQLite database in VS Code workspace storage: versioned declaration records (`active` / `stale` / `deleted`), parse cache, callee cache
+- **Active / stale / deleted record** — current definition / an older version of a changed definition / a definition no longer in its file; only active records are searched or resolved
+- **Clean** — removes stale + deleted records and records of files that no longer exist
 
 Not a SQL database. See [09-database.md](09-database.md) and [CACHE_IMPROVEMENTS_SUMMARY.md](CACHE_IMPROVEMENTS_SUMMARY.md).
 

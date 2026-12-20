@@ -13,11 +13,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ExplorerService, type ExplorerEmit } from '../src/explorer/ExplorerService.ts';
 import { FileCache } from '../src/cache/fileCache.ts';
-import { FileSystemDiskCache } from '../src/cache/fsDiskCache.ts';
 import { parseFile, parseFiles, resolveCalls } from '../src/parser/extractImports.ts';
 import { parseSymbolsOnly } from '../src/parser/parseSymbolsOnly.ts';
 import type { WorkerPool } from '../src/parser/workerPool.ts';
 import { FsEventBatcher, type FsEvent } from '../src/explorer/fsEventBatcher.ts';
+import { execFileSync } from 'node:child_process';
+import { GitStatusService } from '../src/explorer/gitStatus.ts';
 import { applyGraphPatch, type GraphSnapshot } from '../shared/graph.ts';
 import { safeParseExtensionToWebview } from '../shared/messages.ts';
 import {
@@ -31,6 +32,7 @@ import {
   symbolNodeId,
 } from '../src/graph/incremental.ts';
 import { normalizePath } from '../src/utils/path.ts';
+import { applyGitStatusClasses } from '../src/webview/liveChangeMarks.ts';
 
 function fakePool(calls: { parseFile: number; parseSymbols: number } = { parseFile: 0, parseSymbols: 0 }): WorkerPool {
   return {
@@ -122,7 +124,7 @@ describe('live updates: explorer + batcher + webview model', () => {
     writeFileSync(join(root, 'src', 'api', 'existing.ts'), 'export const x = 1;\n');
     ui = new WebviewModel();
     explorer = new ExplorerService(fakePool(), wireEmit, {
-      fileCache: new FileCache(new FileSystemDiskCache(cacheDir)),
+      fileCache: new FileCache(),
     });
     await explorer.bootstrap(root);
   });
@@ -273,6 +275,69 @@ describe('live updates: explorer + batcher + webview model', () => {
     }
   });
 
+  it('a new test file (*.test.ts, __tests__/) appears on the graph like any new file', async () => {
+    mkdirSync(join(root, 'src', 'hooks', '__tests__'), { recursive: true });
+    writeFileSync(join(root, 'src', 'hooks', 'use-save.test.ts'), 'export function helper() {}\n');
+    writeFileSync(join(root, 'src', 'hooks', '__tests__', 'save.ts'), 'export const s = 1;\n');
+    writeFileSync(join(root, 'vitest.config.mts'), 'export default {};\n');
+    await fire([
+      { path: p('src', 'hooks', 'use-save.test.ts'), type: 'created' },
+      { path: p('src', 'hooks', '__tests__', 'save.ts'), type: 'created' },
+      { path: p('vitest.config.mts'), type: 'created' },
+    ]);
+    for (const f of [p('src', 'hooks', 'use-save.test.ts'), p('src', 'hooks', '__tests__', 'save.ts'), p('vitest.config.mts')]) {
+      assert.ok(ui.has(fileNodeId(f)), `${f} on the graph`);
+      assert.equal(ui.marks.get(fileNodeId(f)), 'added');
+    }
+  });
+
+  it('Git colour follows open / closed folders on the real graph (explorer → snapshot → webview classes)', async () => {
+    const files = [{ path: p('src', 'api', 'existing.ts'), status: 'modified' as const }];
+    const classes = () => {
+      const nodes = ui.snapshot!.nodes.map((n) => ({
+        id: n.id,
+        data: { kind: n.kind, filePath: n.filePath, expanded: !!n.metadata?.expanded },
+      }));
+      return new Map(applyGitStatusClasses(nodes, files, root).map((n) => [n.id, (n as { className?: string }).className]));
+    };
+    const src = folderNodeId(p('src'));
+    const api = folderNodeId(p('src', 'api'));
+    const routes = fileNodeId(p('src', 'api', 'existing.ts'));
+
+    assert.equal(classes().get(src), 'cm-git cm-git-dir cm-git-modified', 'src closed: src shows it');
+    await explorer.expandFolder(p('src'));
+    let c = classes();
+    assert.equal(c.get(src), undefined, 'src open: colour moves down');
+    assert.equal(c.get(api), 'cm-git cm-git-dir cm-git-modified', 'api closed: api shows it');
+    await explorer.expandFolder(p('src', 'api'));
+    c = classes();
+    assert.equal(c.get(api), undefined);
+    assert.equal(c.get(routes), 'cm-git cm-git-modified', 'the file itself');
+    await explorer.collapseFolder(p('src'));
+    c = classes();
+    assert.equal(c.get(src), 'cm-git cm-git-dir cm-git-modified', 'closed again: back on src');
+    assert.equal(c.has(routes), false, 'file hidden');
+  });
+
+  it('revealFiles opens files that import a changed file, so their import lines can be drawn', async () => {
+    writeFileSync(join(root, 'src', 'api', 'uses-auth.ts'), "import { login } from '../auth';\nexport function go() { return login(); }\n");
+    assert.equal(ui.has(folderNodeId(p('src', 'api'))), false, 'src/api starts hidden');
+
+    await explorer.revealFiles([p('src', 'api', 'uses-auth.ts'), `${root}/../outside.ts`, p('src', 'missing.ts')]);
+
+    const user = fileNodeId(p('src', 'api', 'uses-auth.ts'));
+    assert.ok(ui.has(user), 'importer revealed');
+    assert.ok(ui.has(symbolNodeId(p('src', 'api', 'uses-auth.ts'), 'go', 'Function')), 'importer opened (parsed)');
+    const authFile = fileNodeId(p('src', 'auth.ts'));
+    const authIds = new Set([authFile, ...ui.snapshot!.nodes.filter((n) => n.filePath === p('src', 'auth.ts')).map((n) => n.id)]);
+    const importerIds = new Set([user, ...ui.snapshot!.nodes.filter((n) => n.filePath === p('src', 'api', 'uses-auth.ts')).map((n) => n.id)]);
+    assert.ok(
+      ui.snapshot!.edges.some((e) => e.kind === 'imports' && importerIds.has(e.source) && authIds.has(e.target)),
+      'an import line from the importer to auth.ts',
+    );
+    assert.equal(ui.marks.size, 0, 'revealing is not a change: no live marks');
+  });
+
   it('new folder then file inside it (one batch) reveals both, both marked added', async () => {
     mkdirSync(join(root, 'src', 'features', 'cart'), { recursive: true });
     writeFileSync(join(root, 'src', 'features', 'cart', 'cart.ts'), 'export function addToCart() {}\n');
@@ -383,7 +448,7 @@ describe('file expand shows function names only (default)', () => {
     ui = new WebviewModel();
     calls = { parseFile: 0, parseSymbols: 0 };
     explorer = new ExplorerService(fakePool(calls), wireEmit, {
-      fileCache: new FileCache(new FileSystemDiskCache(cacheDir)),
+      fileCache: new FileCache(),
     });
     await explorer.bootstrap(root);
     await explorer.expandFolder(p('src'));
@@ -414,44 +479,74 @@ describe('file expand shows function names only (default)', () => {
     assert.equal(ui.has(symbolNodeId(p('src', 'auth.ts'), 'User', 'Interface')), false);
   });
 
-  it('adds no import edges and no stub file nodes', async () => {
+  it('connects the file to the files it imports (static + dynamic)', async () => {
     await explorer.expandFile(p('src', 'auth.ts'));
     const fid = fileNodeId(p('src', 'auth.ts'));
-    const importish = ui.snapshot!.edges.filter(
-      (e) => e.source === fid && (e.kind === 'imports' || e.kind === 'dynamicImport'),
-    );
-    assert.deepEqual(importish, []);
-    assert.equal(
-      ui.snapshot!.nodes.some((n) => n.metadata.lazy === true),
-      false,
-      'no lazy import-stub file nodes',
-    );
+    // Function-first: an edge starts at the function using the import, else at the file.
+    const fromAuth = (id: string) => id === fid || ui.node(id)?.filePath === p('src', 'auth.ts');
+    const importish = [
+      ...new Set(
+        ui.snapshot!.edges
+          .filter((e) => fromAuth(e.source) && (e.kind === 'imports' || e.kind === 'dynamicImport'))
+          .map((e) => `${e.kind}->${ui.node(e.target)!.label}`),
+      ),
+    ].sort();
+    // lazy.ts is imported both ways; the parser reports it once, as dynamic (same as full mode).
+    assert.deepEqual(importish, ['dynamicImport->lazy.ts', 'imports->util.ts']);
   });
 
-  it('uses the fast symbols-only parse, not the full parse with import resolution', async () => {
+  it('a file without functions (barrel / routes / types) still shows its connections', async () => {
+    writeFileSync(join(root, 'src', 'index.ts'), "export * from './util';\nexport { lazy } from './lazy';\n");
+    await explorer.expandFolder(p('src'));
+    await explorer.expandFile(p('src', 'index.ts'));
+    const fid = fileNodeId(p('src', 'index.ts'));
+    assert.deepEqual(kindsUnder(fid), [], 'no functions');
+    const targets = ui.snapshot!.edges
+      .filter((e) => e.source === fid && e.kind === 'imports')
+      .map((e) => ui.node(e.target)!.label)
+      .sort();
+    assert.deepEqual(targets, ['lazy.ts', 'util.ts']);
+    assert.equal(ui.node(fid)!.metadata.emptyNote, undefined);
+  });
+
+  it('a file with no functions and no imports says so on the node', async () => {
+    writeFileSync(join(root, 'src', 'types.ts'), 'export interface A { x: number }\nexport const LIMIT = 3;\n');
+    await explorer.expandFolder(p('src'));
+    await explorer.expandFile(p('src', 'types.ts'));
+    const node = ui.node(fileNodeId(p('src', 'types.ts')))!;
+    assert.equal(node.metadata.expanded, true);
+    assert.equal(node.metadata.emptyNote, 'no functions or imports');
+  });
+
+  it('parses at most once with import resolution, then reuses the cached parse', async () => {
     await explorer.expandFile(p('src', 'auth.ts'));
-    assert.equal(calls.parseFile, 0);
-    assert.equal(calls.parseSymbols, 1);
+    // The folder's background prefetch may already have parsed it (then 0 direct parses).
+    const afterFirst = calls.parseFile;
+    assert.ok(afterFirst <= 1);
+    await explorer.collapseFile(p('src', 'auth.ts'));
+    await explorer.expandFile(p('src', 'auth.ts'));
+    assert.equal(calls.parseFile, afterFirst, 're-expand never parses again');
+    assert.equal(calls.parseSymbols, 0);
   });
 
-  it('clears the "Parsing …" progress once the names are shown', async () => {
+  it('uses the node "parsing" badge, not toolbar progress text, and clears it when done', async () => {
     const progress: string[] = [];
     const ex = new ExplorerService(fakePool(), (m) => {
       wireEmit(m);
       if (m.progress) {progress.push(m.progress.message);}
-    }, { fileCache: new FileCache(new FileSystemDiskCache(cacheDir)) });
+    }, { fileCache: new FileCache() });
     try {
       await ex.bootstrap(root);
       await ex.expandFolder(p('src'));
       await ex.expandFile(p('src', 'auth.ts'));
-      assert.ok(progress.includes('Parsing auth.ts…'));
-      assert.equal(progress.at(-1), '');
+      assert.equal(progress.some((m) => m.startsWith('Parsing')), false, 'no toolbar text');
+      assert.equal(ex.snapshot().nodes.find((n) => n.id === fileNodeId(p('src', 'auth.ts')))!.metadata.parsing, false);
     } finally {
       await ex.dispose();
     }
   });
 
-  it('live edit: a new function appears, a new import or class does not', async () => {
+  it('live edit: a new function and a new import appear, a new class does not', async () => {
     await explorer.expandFile(p('src', 'auth.ts'));
     const fid = fileNodeId(p('src', 'auth.ts'));
     writeFileSync(
@@ -465,16 +560,17 @@ describe('file expand shows function names only (default)', () => {
     assert.ok(ui.has(logout));
     assert.equal(ui.marks.get(logout), 'added');
     assert.equal(ui.has(symbolNodeId(p('src', 'auth.ts'), 'Extra', 'Class')), false);
-    assert.equal(
-      ui.snapshot!.edges.some((e) => e.source === fid && e.kind === 'imports'),
-      false,
+    assert.ok(
+      ui.snapshot!.edges.some(
+        (e) => e.source === fid && e.kind === 'imports' && e.target === fileNodeId(p('src', 'other.ts')),
+      ),
+      'new import edge',
     );
-    assert.equal(calls.parseFile, 0, 'live sync also stays on the fast path');
   });
 
   it('fileDetail "full" keeps the old behaviour (classes + import edges)', async () => {
     const ex = new ExplorerService(fakePool(), wireEmit, {
-      fileCache: new FileCache(new FileSystemDiskCache(cacheDir)),
+      fileCache: new FileCache(),
       fileDetail: 'full',
     });
     try {
@@ -483,7 +579,13 @@ describe('file expand shows function names only (default)', () => {
       await ex.expandFile(p('src', 'auth.ts'));
       const fid = fileNodeId(p('src', 'auth.ts'));
       assert.ok(ui.has(symbolNodeId(p('src', 'auth.ts'), 'Store', 'Class')));
-      assert.ok(ui.hasEdge(fid, fileNodeId(p('src', 'util.ts')), 'imports'));
+      const util = fileNodeId(p('src', 'util.ts'));
+      assert.ok(
+        ui.snapshot!.edges.some(
+          (e) => e.kind === 'imports' && e.target === util && (e.source === fid || ui.node(e.source)?.filePath === p('src', 'auth.ts')),
+        ),
+        'auth.ts (or one of its functions) imports util.ts',
+      );
     } finally {
       await ex.dispose();
     }
@@ -506,7 +608,7 @@ describe('BackgroundPrefetch hash consistency (live-update regression)', () => {
         return r;
       },
     } as unknown as WorkerPool;
-    const cache = new FileCache(new FileSystemDiskCache(cacheDir));
+    const cache = new FileCache();
     try {
       const prefetch = new BackgroundPrefetch(pool, cache, () => [], root);
       await prefetch.enqueueFiles([file]);
@@ -521,5 +623,148 @@ describe('BackgroundPrefetch hash consistency (live-update regression)', () => {
       rmSync(root, { recursive: true, force: true });
       rmSync(cacheDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('git status from a real repository (GitStatusService → git:status payload)', () => {
+  let repo: string;
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], {
+      cwd: repo,
+      stdio: 'pipe',
+    });
+  const put = (rel: string, text: string) => {
+    mkdirSync(join(repo, rel, '..'), { recursive: true });
+    writeFileSync(join(repo, rel), text);
+  };
+  const statusMap = (files: { path: string; status: string }[]) => new Map(files.map((f) => [f.path, f.status]));
+
+  beforeEach(() => {
+    repo = normalizePath(mkdtempSync(join(tmpdir(), 'codemap-git-')));
+    git('init', '-q');
+    put('app/src/a.ts', 'export const a = 1;\n');
+    put('app/src/b.ts', 'export const b = 1;\n');
+    put('app/src/gone.ts', 'export const g = 1;\n');
+    put('.gitignore', 'dist/\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'init');
+  });
+
+  afterEach(() => rmSync(repo, { recursive: true, force: true }));
+
+  it('reports new, modified, staged-new, deleted and keeps ignored files out', async () => {
+    put('app/src/a.ts', 'export const a = 2;\n'); // modified
+    put('app/src/new file.test.ts', 'export {};\n'); // untracked (a test file)
+    put('app/src/c.ts', 'export const c = 1;\n');
+    git('add', 'app/src/c.ts'); // added
+    rmSync(join(repo, 'app/src/gone.ts')); // deleted
+    put('app/dist/out.js', 'x'); // ignored by .gitignore
+
+    const svc = new GitStatusService(repo);
+    const payload = await svc.read();
+    assert.equal(payload.available, true);
+    const m = statusMap(payload.files);
+    assert.equal(m.get(`${repo}/app/src/a.ts`), 'modified');
+    assert.equal(m.get(`${repo}/app/src/new file.test.ts`), 'untracked');
+    assert.equal(m.get(`${repo}/app/src/c.ts`), 'added');
+    assert.equal(m.get(`${repo}/app/src/gone.ts`), 'deleted');
+    assert.equal(m.has(`${repo}/app/dist/out.js`), false);
+    assert.equal(m.has(`${repo}/app/src/b.ts`), false, 'clean files are not listed');
+    assert.equal(svc.statusOf(`${repo}/app/src/a.ts`), 'modified');
+  });
+
+  it('a workspace inside the repo only sees its own files, with its own paths', async () => {
+    put('app/src/a.ts', 'export const a = 2;\n');
+    put('outside.ts', 'x');
+    const ws = `${repo}/app`;
+    const payload = await new GitStatusService(ws).read();
+    assert.deepEqual(payload.files, [{ path: `${ws}/src/a.ts`, status: 'modified' }]);
+  });
+
+  it('after a commit the file is clean again', async () => {
+    put('app/src/a.ts', 'export const a = 3;\n');
+    const svc = new GitStatusService(repo);
+    assert.equal((await svc.read()).files.length, 1);
+    git('commit', '-q', '-am', 'change');
+    assert.deepEqual((await svc.read()).files, []);
+  });
+
+  it('a folder that becomes a repository later (git init after opening): onRepoFound fires once, then status is read', async () => {
+    const plain = normalizePath(mkdtempSync(join(tmpdir(), 'codemap-later-')));
+    const found: string[] = [];
+    try {
+      const svc = new GitStatusService(plain, { onRepoFound: (top) => found.push(top) });
+      assert.equal((await svc.read()).available, false);
+      assert.deepEqual(found, []);
+      execFileSync('git', ['init', '-q'], { cwd: plain, stdio: 'pipe' });
+      writeFileSync(join(plain, 'n.ts'), 'x');
+      const payload = await svc.read();
+      assert.equal(payload.available, true);
+      assert.deepEqual(payload.files, [{ path: `${plain}/n.ts`, status: 'untracked' }]);
+      await svc.read();
+      assert.equal(found.length, 1, 'reported once');
+      assert.equal(normalizePath(found[0]!).toLowerCase(), plain.toLowerCase());
+    } finally {
+      rmSync(plain, { recursive: true, force: true });
+    }
+  });
+
+  it('a folder that is not a repository: available false, no files, no throw', async () => {
+    const plain = normalizePath(mkdtempSync(join(tmpdir(), 'codemap-nogit-')));
+    try {
+      const payload = await new GitStatusService(plain).read();
+      assert.deepEqual(payload, { available: false, files: [] });
+    } finally {
+      rmSync(plain, { recursive: true, force: true });
+    }
+  });
+
+  it('an untrusted workspace never runs git', async () => {
+    let ran = 0;
+    const svc = new GitStatusService(repo, {
+      isTrusted: () => false,
+      run: async () => {
+        ran++;
+        return '';
+      },
+    });
+    assert.deepEqual(await svc.read(), { available: false, files: [] });
+    assert.equal(ran, 0);
+  });
+
+  it('git runs without the repo fsmonitor hook (repo config cannot run a program)', async () => {
+    const seen: string[][] = [];
+    const svc = new GitStatusService(repo, {
+      run: async (args) => {
+        seen.push(args);
+        return args.includes('--show-toplevel') ? `${repo}\n` : '';
+      },
+    });
+    await svc.read();
+    for (const args of seen) {
+      assert.ok(args.join(' ').includes('core.fsmonitor=false'), `fsmonitor off: ${args.join(' ')}`);
+    }
+  });
+
+  it('requestRefresh coalesces bursts into one read and reports it', async () => {
+    let reads = 0;
+    const got: number[] = [];
+    const svc = new GitStatusService(repo, {
+      delayMs: 20,
+      run: async (args) => {
+        if (args.includes('status')) {
+          reads++;
+        }
+        return args.includes('--show-toplevel') ? `${repo}\n` : '';
+      },
+      onChange: (p) => got.push(p.files.length),
+    });
+    svc.requestRefresh();
+    svc.requestRefresh();
+    svc.requestRefresh();
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(reads, 1);
+    assert.deepEqual(got, [0]);
+    svc.dispose();
   });
 });

@@ -106,10 +106,19 @@ Two detail modes (`ExplorerServiceOptions.fileDetail`):
 
 | Mode | Parse | Output patch |
 |------|-------|----------------|
-| `functions` (default) | `WorkerPool.parseSymbols` (syntax only) or the fresh prefetch cache entry | Function/Component nodes (with `line`) + `contains` edges; optional call rewires. No import edges, no File stubs |
+| `functions` (default) | `ensureParsed` (full parse; fresh memory / SQLite / prefetch entry reused) | Function/Component nodes (with `line`) + `contains` edges + `imports` / `dynamicImport` edges to lazy File stubs; `emptyNote` when there is neither; optional call rewires |
 | `full` | `WorkerPool.parseFile` (tsconfig + module resolution) | All symbol kinds + `contains` edges; `imports` / `dynamicImport` edges; lazy File stubs; optional call rewires |
 
 **Metadata on File node:** `expanded`, `parseError`, `lazy`; `exportNames` and `importCount` only in `full` mode.
+
+**Import edges are function-first** (`syncImportEdges`, docs/14 § 17). After every expand / collapse / live update, every opened file's `ImportPlan` (imports, exports, `bindingUses`, resolved deps) is turned into edges whose ends are the most specific visible nodes:
+
+| Importer end | Exporter end |
+|---|---|
+| each function whose body uses the binding (`bindingUses.users`) | the exported Function/Component node, if its file is opened (`default` → `localName`) |
+| the file, for module-level use, unused or side-effect imports | the file, while collapsed, and for types / constants / classes / `* as ns` |
+
+Edges with the same ends merge; `metadata.names` lists the imported names (hover label). Dynamic imports and barrel-resolved deps stay file → file.
 
 ---
 
@@ -119,7 +128,7 @@ Two detail modes (`ExplorerServiceOptions.fileDetail`):
 
 | Input | Output |
 |-------|--------|
-| filePath + functionName | `CalleeRef[]` then `calls` edges |
+| filePath + functionName | `CalleeRef[]` (calls, JSX components `via: 'jsx'`, `new X` `via: 'new'`; `module` = import specifier) then `calls` edges |
 
 **Target resolution policy:**
 

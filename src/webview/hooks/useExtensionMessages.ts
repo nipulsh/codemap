@@ -14,8 +14,11 @@ import {
   mergeChangeMarks,
   pruneChangeMarks,
   type ChangeMarks,
+  type GitStatusPayload,
   type LiveChanges,
 } from '../../../shared/liveChanges';
+
+const NO_GIT_STATUS: GitStatusPayload = { available: false, files: [] };
 
 /** Latest live-update batch; `seq` changes on every batch (drives the toast). */
 export interface LiveChangeBatch {
@@ -37,6 +40,23 @@ const vscodeApi = window.acquireVsCodeApi?.();
 
 export function postToExtension(message: WebviewToExtension): void {
   vscodeApi?.postMessage(message);
+}
+
+/** VS Code's per-webview saved state (kept when the webview reloads). */
+export function getSavedWebviewState(): unknown {
+  try {
+    return vscodeApi?.getState();
+  } catch {
+    return undefined;
+  }
+}
+
+export function setSavedWebviewState(state: unknown): void {
+  try {
+    vscodeApi?.setState(state);
+  } catch {
+    // Not in VS Code (tests) or state not serializable: nothing to keep.
+  }
 }
 
 function mergePatch(
@@ -73,6 +93,8 @@ export function useExtensionMessages(): {
   markNodeSeen: (nodeId: string) => void;
   clearChangeMarks: () => void;
   dismissChangeBatch: () => void;
+  /** Git status of workspace files (node borders). */
+  gitStatus: GitStatusPayload;
 } {
   const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
   const [lastPatch, setLastPatch] = useState<GraphPatch | null>(null);
@@ -88,6 +110,7 @@ export function useExtensionMessages(): {
   const [runtimeOverlayError, setRuntimeOverlayError] = useState<string | null>(null);
   const [changeMarks, setChangeMarks] = useState<ChangeMarks>(() => new Map());
   const [lastChangeBatch, setLastChangeBatch] = useState<LiveChangeBatch | null>(null);
+  const [gitStatus, setGitStatus] = useState<GitStatusPayload>(NO_GIT_STATUS);
   const readySent = useRef(false);
 
   const markNodeSeen = useCallback((nodeId: string) => {
@@ -141,6 +164,9 @@ export function useExtensionMessages(): {
         setError(null);
         break;
       }
+      case 'git:status':
+        setGitStatus(msg.payload);
+        break;
       case 'graph:changes': {
         const changes = msg.payload;
         setChangeMarks((prev) => mergeChangeMarks(prev, changes));
@@ -239,5 +265,6 @@ export function useExtensionMessages(): {
     markNodeSeen,
     clearChangeMarks,
     dismissChangeBatch,
+    gitStatus,
   };
 }

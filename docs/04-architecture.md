@@ -214,10 +214,10 @@ flowchart TB
 | `FileCache` | Parsed file + contentHash; disk-backed | `getIfFresh(path, hash)` + async disk load |
 | `FunctionCache` | Callees by symbol nodeId | Invalidate by file |
 | `InMemoryDependencyIndex` | Indexed files for full graph | Tests |
-| `FileSystemDiskCache` | Parse JSON under `~/.codemap/cache` | 24h TTL |
+| `SqliteParseStore` | `files.parse_json` in the SQLite index (workspace storage) | Content hash (no TTL) |
 | `NoOpDiskCache` | Nothing | Tests / disable persistence |
 
-**Lifecycle:** Owned by ExplorerService (or tests); memory cleared on refresh/dispose; disk entries survive restarts until TTL/invalidate.
+**Lifecycle:** Owned by ExplorerService (or tests); memory cleared on refresh/dispose; SQLite entries survive restarts and stay valid while the content hash matches. See [09](09-database.md).
 
 ---
 
@@ -236,7 +236,7 @@ flowchart TB
 |-------|------|
 | `App` | Shell UI |
 | `useExtensionMessages` | Snapshot state + messaging |
-| `ArchitectureGraph` | Canvas + double-click handlers |
+| `ArchitectureGraph` | Canvas + click / double-click handlers (mapping in `nodeGesture.ts`) |
 | `Nodes` | Per-kind React Flow nodes |
 | `layoutGraph` / `layoutNewNodes` | Positioning |
 

@@ -1,6 +1,9 @@
+import type { BindingUse } from '../parser/bindingUses';
 import type { ExportSpec, ImportSpec, SymbolInfo } from '../parser/types';
+import type { Declaration } from '../parser/extractDeclarations';
+import { PARSER_VERSION } from '../parser/version';
 import { normalizePath } from '../utils/path';
-import { FileSystemDiskCache } from './fsDiskCache';
+import { NoOpDiskCache, type DiskCache } from './diskCache';
 
 export interface CachedFileParse {
   absolutePath: string;
@@ -10,9 +13,18 @@ export interface CachedFileParse {
   imports: ImportSpec[];
   exports: ExportSpec[];
   symbols: SymbolInfo[];
+  /** Declarations for the symbol index (absent in entries written before it existed). */
+  declarations?: Declaration[];
   dependencyPaths: string[];
   dynamicImportPaths: string[];
+  /** Which symbols use each imported binding (absent in older entries). */
+  bindingUses?: BindingUse[];
   parseError?: string;
+  /**
+   * Parser that produced this entry (`PARSER_VERSION`). Set on write; an entry
+   * from another parser, or from before stamping existed, is a cache miss.
+   */
+  parserVersion?: string;
 }
 
 /**
@@ -41,9 +53,10 @@ export function isCachedFileParse(value: unknown): value is CachedFileParse {
 
 export class FileCache {
   private readonly map = new Map<string, CachedFileParse>();
-  private readonly diskCache: FileSystemDiskCache;
+  private readonly diskCache: DiskCache;
 
-  constructor(diskCache: FileSystemDiskCache = new FileSystemDiskCache()) {
+  /** Memory only by default; the panel passes the SQLite store (SqliteParseStore). */
+  constructor(diskCache: DiskCache = new NoOpDiskCache()) {
     this.diskCache = diskCache;
     // Initialize the disk cache asynchronously
     this.diskCache.load().catch(err => {
@@ -62,7 +75,9 @@ export class FileCache {
     if (raw === undefined) {
       return undefined;
     }
-    if (!isCachedFileParse(raw)) {
+    // Wrong shape, or written by another parser version: matching the content
+    // hash alone would keep an old parser's output until the file is edited.
+    if (!isCachedFileParse(raw) || raw.parserVersion !== PARSER_VERSION) {
       this.diskCache.invalidate(normalizedPath).catch(() => undefined);
       return undefined;
     }
@@ -102,7 +117,8 @@ export class FileCache {
     return undefined;
   }
 
-  set(file: CachedFileParse): void {
+  set(entry: CachedFileParse): void {
+    const file = stampParserVersion(entry);
     const normalizedPath = normalizePath(file.absolutePath);
     this.map.set(normalizedPath, file);
     // Also save to disk cache (fire and forget)
@@ -111,7 +127,8 @@ export class FileCache {
     });
   }
 
-  async setAsync(file: CachedFileParse): Promise<void> {
+  async setAsync(entry: CachedFileParse): Promise<void> {
+    const file = stampParserVersion(entry);
     const normalizedPath = normalizePath(file.absolutePath);
     this.map.set(normalizedPath, file);
     await this.diskCache.set(normalizedPath, file);
@@ -138,6 +155,11 @@ export class FileCache {
     this.diskCache.clear().catch(err => {
       console.warn('Failed to clear disk cache:', err);
     });
+  }
+
+  /** Drop the in-memory layer only; persisted entries stay valid by content hash. */
+  clearMemory(): void {
+    this.map.clear();
   }
 
   async clearAsync(): Promise<void> {
@@ -186,4 +208,8 @@ export class FileCache {
     }
     return undefined;
   }
+}
+
+function stampParserVersion(file: CachedFileParse): CachedFileParse {
+  return file.parserVersion === PARSER_VERSION ? file : { ...file, parserVersion: PARSER_VERSION };
 }

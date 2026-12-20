@@ -11,7 +11,9 @@ import {
   WorkerPoolDisposedError,
 } from '../src/parser/workerPool.ts';
 import { FileCache, isCachedFileParse } from '../src/cache/fileCache.ts';
-import { FileSystemDiskCache } from '../src/cache/fsDiskCache.ts';
+import { SqliteParseStore } from '../src/index/SqliteParseStore.ts';
+import { PARSER_VERSION } from '../src/parser/version.ts';
+import { SymbolIndex } from '../src/index/SymbolIndex.ts';
 import { SourceTextCache } from '../src/analysis/SourceTextCache.ts';
 import { mayContainExpressRoutes } from '../src/routes/RouteAnalyzer.ts';
 import { createCallResolver } from '../src/parser/extractImports.ts';
@@ -124,75 +126,120 @@ describe('WorkerPool failure recovery', () => {
   });
 });
 
-describe('FileSystemDiskCache robustness', () => {
-  it('deletes corrupt JSON files on read', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'codemap-cache-corrupt-'));
-    const key = 'file_x_ts';
-    writeFileSync(join(dir, `${key}.json`), '{ not valid json');
-    const cache = new FileSystemDiskCache(dir, 60_000);
-    const value = await cache.get(key);
-    assert.equal(value, undefined);
-    await cache.load();
-    assert.equal(await cache.get(key), undefined);
-    rmSync(dir, { recursive: true, force: true });
-  });
-
-  it('deletes malformed cache envelopes on read', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'codemap-cache-malformed-'));
-    const key = 'file_y_ts';
-    writeFileSync(
-      join(dir, `${key}.json`),
-      JSON.stringify({ timestamp: Date.now(), noDataField: true }),
-    );
-    const cache = new FileSystemDiskCache(dir, 60_000);
-    assert.equal(await cache.get(key), undefined);
-    rmSync(dir, { recursive: true, force: true });
+describe('SqliteParseStore (persistent parse cache)', () => {
+  const entry = (path: string) => ({
+    absolutePath: path,
+    relativePath: path.split('/').pop()!,
+    contentHash: 'abc',
+    mtimeMs: 1,
+    imports: [],
+    exports: [],
+    symbols: [],
+    dependencyPaths: [],
+    dynamicImportPaths: [],
+    // FileCache stamps every write; unstamped entries are misses (parse-cache-version.test.ts).
+    parserVersion: PARSER_VERSION,
   });
 
   it('returns a hit for valid entries and misses after invalidation', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'codemap-cache-hit-'));
-    const cache = new FileSystemDiskCache(dir, 60_000);
-    await cache.set('/proj/a.ts', { symbols: [] });
-    assert.deepEqual(await cache.get('/proj/a.ts'), { symbols: [] });
-    await cache.invalidate('/proj/a.ts');
-    assert.equal(await cache.get('/proj/a.ts'), undefined);
-    rmSync(dir, { recursive: true, force: true });
+    const index = SymbolIndex.open(':memory:');
+    try {
+      const store = new SqliteParseStore(index);
+      await store.set('/proj/a.ts', entry('/proj/a.ts'));
+      assert.deepEqual(await store.get('/proj/a.ts'), entry('/proj/a.ts'));
+      await store.invalidate('/proj/a.ts');
+      assert.equal(await store.get('/proj/a.ts'), undefined);
+    } finally {
+      index.close();
+    }
+  });
+
+  it('a corrupt row is a miss and is dropped', async () => {
+    const index = SymbolIndex.open(':memory:');
+    try {
+      const store = new SqliteParseStore(index);
+      await store.set('/proj/x.ts', entry('/proj/x.ts'));
+      index.unsafeExec("UPDATE files SET parse_json = '{ not valid json' WHERE path = '/proj/x.ts'");
+      assert.equal(await store.get('/proj/x.ts'), undefined);
+    } finally {
+      index.close();
+    }
+  });
+
+  it('survives reopening the database (VS Code restart)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'codemap-parse-store-'));
+    try {
+      const a = SymbolIndex.open(join(dir, 'i.sqlite'));
+      await new SqliteParseStore(a).set('/proj/a.ts', entry('/proj/a.ts'));
+      a.close();
+      const b = SymbolIndex.open(join(dir, 'i.sqlite'));
+      const cache = new FileCache(new SqliteParseStore(b));
+      assert.deepEqual(await cache.getIfFreshAsync('/proj/a.ts', 'abc'), entry('/proj/a.ts'));
+      b.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('clearing memory keeps the persisted entries', async () => {
+    const index = SymbolIndex.open(':memory:');
+    try {
+      const cache = new FileCache(new SqliteParseStore(index));
+      await cache.setAsync(entry('/proj/a.ts'));
+      cache.clearMemory();
+      assert.ok(await cache.getAsync('/proj/a.ts'));
+    } finally {
+      index.close();
+    }
   });
 });
 
 describe('FileCache disk validation', () => {
   it('rejects structurally invalid disk entries', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'codemap-filecache-'));
-    const disk = new FileSystemDiskCache(dir, 60_000);
-    await disk.load();
-    await disk.set('/proj/bad.ts', { only: 'garbage' });
-    const cache = new FileCache(disk);
-    assert.equal(await cache.getAsync('/proj/bad.ts'), undefined);
-    assert.equal(await cache.hasAsync('/proj/bad.ts'), false);
-    rmSync(dir, { recursive: true, force: true });
+    const index = SymbolIndex.open(':memory:');
+    try {
+      const disk = new SqliteParseStore(index);
+      await disk.set('/proj/bad.ts', { only: 'garbage' });
+      const cache = new FileCache(disk);
+      assert.equal(await cache.getAsync('/proj/bad.ts'), undefined);
+      assert.equal(await cache.hasAsync('/proj/bad.ts'), false);
+    } finally {
+      index.close();
+    }
   });
 
   it('accepts valid CachedFileParse entries from disk', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'codemap-filecache-good-'));
-    const disk = new FileSystemDiskCache(dir, 60_000);
-    await disk.load();
-    const entry = {
-      absolutePath: '/proj/good.ts',
-      relativePath: 'good.ts',
-      contentHash: 'abc',
-      mtimeMs: 1,
-      imports: [],
-      exports: [],
-      symbols: [],
-      dependencyPaths: [],
-      dynamicImportPaths: [],
-    };
-    assert.ok(isCachedFileParse(entry));
-    await disk.set('/proj/good.ts', entry);
-    const cache = new FileCache(disk);
-    const loaded = await cache.getAsync('/proj/good.ts');
-    assert.deepEqual(loaded, entry);
-    rmSync(dir, { recursive: true, force: true });
+    const index = SymbolIndex.open(':memory:');
+    try {
+      const disk = new SqliteParseStore(index);
+      const good = {
+        absolutePath: '/proj/good.ts',
+        relativePath: 'good.ts',
+        contentHash: 'abc',
+        mtimeMs: 1,
+        imports: [],
+        exports: [],
+        symbols: [],
+        dependencyPaths: [],
+        dynamicImportPaths: [],
+        parserVersion: PARSER_VERSION,
+      };
+      assert.ok(isCachedFileParse(good));
+      await disk.set('/proj/good.ts', good);
+      const cache = new FileCache(disk);
+      assert.deepEqual(await cache.getAsync('/proj/good.ts'), good);
+    } finally {
+      index.close();
+    }
+  });
+
+  it('defaults to memory only (no disk writes)', async () => {
+    const cache = new FileCache();
+    await cache.setAsync({
+      absolutePath: '/proj/m.ts', relativePath: 'm.ts', contentHash: 'h', mtimeMs: 1,
+      imports: [], exports: [], symbols: [], dependencyPaths: [], dynamicImportPaths: [],
+    });
+    assert.ok(cache.has('/proj/m.ts'));
   });
 });
 

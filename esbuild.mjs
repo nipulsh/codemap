@@ -1,10 +1,33 @@
 import * as esbuild from 'esbuild';
-import { mkdirSync, copyFileSync, existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { mkdirSync, copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const watch = process.argv.includes('--watch');
+
+/**
+ * Hash of every file under src/parser: stamped on cached parses
+ * (src/parser/version.ts), so a parser change invalidates them. In --watch
+ * mode it is computed once at start; restart the watcher after parser edits.
+ */
+function parserSourceHash() {
+  const root = join(__dirname, 'src', 'parser');
+  const files = readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((d) => d.isFile())
+    .map((d) => join(d.parentPath ?? d.path, d.name))
+    .sort();
+  const h = createHash('sha256');
+  for (const f of files) {
+    h.update(relative(root, f).replace(/\\/g, '/'));
+    h.update('\0');
+    h.update(readFileSync(f, 'utf8').replace(/\r\n/g, '\n'));
+    h.update('\0');
+  }
+  return h.digest('hex').slice(0, 16);
+}
+const parserDefine = { __CODEMAP_PARSER_HASH__: JSON.stringify(parserSourceHash()) };
 
 mkdirSync(join(__dirname, 'out'), { recursive: true });
 mkdirSync(join(__dirname, 'out', 'webview'), { recursive: true });
@@ -21,6 +44,7 @@ const extensionBuild = {
   target: 'node18',
   sourcemap: true,
   logLevel: 'info',
+  define: parserDefine,
 };
 
 /** @type {import('esbuild').BuildOptions} */
@@ -33,6 +57,7 @@ const workerBuild = {
   target: 'node18',
   sourcemap: true,
   logLevel: 'info',
+  define: parserDefine,
 };
 
 /**

@@ -21,6 +21,11 @@ import {
 } from '../hooks/useExtensionMessages';
 import { layoutTraceByDepth } from '../routeTrace/layoutTraceByDepth';
 import { DEFAULT_CALL_CHAIN_MAX_DEPTH } from '../../../shared/routeTrace';
+import { FunctionTracer } from './FunctionTracer';
+import { VariableTracer } from './VariableTracer';
+
+/** How the route tracer traces: by HTTP route, by function, by variable, or (soon) by functionality. */
+export type TraceByMode = 'routes' | 'functions' | 'variables';
 
 export interface RouteTraceState {
   selectedRouteId?: string;
@@ -74,6 +79,7 @@ export function RouteTraceView({
     string | undefined
   >();
   const [selectedGraphNodeId, setSelectedGraphNodeId] = useState<string>();
+  const [traceBy, setTraceBy] = useState<TraceByMode>('routes');
 
   const filteredRoutes = useMemo(() => {
     const mf = methodFilter.trim().toUpperCase();
@@ -223,15 +229,77 @@ export function RouteTraceView({
     [onClearRuntimeOverlay],
   );
 
+  const sidebarHeader = (
+    <>
+      <div className="cm-route-sidebar-header">
+        <h2 className="cm-route-title">
+          {traceBy === 'routes' ? 'API Routes' : traceBy === 'functions' ? 'Functions' : 'Variables'}
+        </h2>
+        <button type="button" className="cm-btn cm-btn-secondary" onClick={onBackToArchitecture}>
+          ← Architecture
+        </button>
+      </div>
+      <div className="cm-traceby-tabs" role="tablist" aria-label="Trace by">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={traceBy === 'routes'}
+          className={`cm-traceby-tab ${traceBy === 'routes' ? 'cm-traceby-tab-active' : ''}`}
+          onClick={() => setTraceBy('routes')}
+        >
+          Routes
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={traceBy === 'functions'}
+          className={`cm-traceby-tab ${traceBy === 'functions' ? 'cm-traceby-tab-active' : ''}`}
+          onClick={() => setTraceBy('functions')}
+        >
+          Functions
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={traceBy === 'variables'}
+          className={`cm-traceby-tab ${traceBy === 'variables' ? 'cm-traceby-tab-active' : ''}`}
+          onClick={() => setTraceBy('variables')}
+        >
+          Variables
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={false}
+          aria-disabled
+          disabled
+          className="cm-traceby-tab"
+          title="Trace by functionality — coming soon"
+        >
+          Functionalities <span className="cm-traceby-soon">soon</span>
+        </button>
+      </div>
+    </>
+  );
+
+  if (traceBy === 'variables') {
+    return <VariableTracer header={sidebarHeader} />;
+  }
+
+  if (traceBy === 'functions') {
+    return (
+      <FunctionTracer
+        functions={data.functions}
+        workspaceRoot={workspaceRoot}
+        header={sidebarHeader}
+      />
+    );
+  }
+
   return (
     <div className="cm-route-trace">
       <aside className="cm-route-sidebar">
-        <div className="cm-route-sidebar-header">
-          <h2 className="cm-route-title">API Routes</h2>
-          <button type="button" className="cm-btn cm-btn-secondary" onClick={onBackToArchitecture}>
-            ← Architecture
-          </button>
-        </div>
+        {sidebarHeader}
 
         <div className="cm-route-filters">
           <label className="cm-route-filter">

@@ -8,7 +8,13 @@ import {
   pruneChangeMarks,
   removeChangeMarks,
   type ChangeMark,
+  folderGitStatuses,
+  gitKey,
+  GitStatusPayloadSchema,
+  MAX_GIT_FILES,
 } from '../shared/liveChanges.ts';
+import { GIT_WATCH_GLOB, parseDiffRanges, parseGitPorcelain, toWorkspaceFiles } from '../src/explorer/gitStatus.ts';
+import { posix } from 'node:path';
 import {
   applyGraphPatch,
   mergeGraphPatches,
@@ -332,3 +338,190 @@ describe('isIgnoredFsPath', () => {
     assert.equal(isIgnoredFsPath('C:\\proj\\node_modules\\a.js', 'C:\\proj'), true);
   });
 });
+
+describe('git status: porcelain parsing', () => {
+  const z = (...entries: string[]) => entries.join('\0') + '\0';
+
+  it('maps every XY code to one status', () => {
+    const out = z(
+      '?? new.ts',
+      ' M src/a.ts',
+      'M  src/b.ts',
+      'A  src/c.ts',
+      'AM src/d.ts',
+      'MM src/both.ts',
+      ' D gone.ts',
+      'D  staged-gone.ts',
+      'UU conflict.ts',
+      'AA both-added.ts',
+      '!! ignored.log',
+      ' T type-change.ts',
+    );
+    const byPath = new Map(parseGitPorcelain(out).map((e) => [e.path, e.status]));
+    assert.equal(byPath.get('new.ts'), 'untracked');
+    assert.equal(byPath.get('src/a.ts'), 'modified');
+    assert.equal(byPath.get('src/b.ts'), 'staged');
+    assert.equal(byPath.get('src/c.ts'), 'added');
+    assert.equal(byPath.get('src/d.ts'), 'added');
+    assert.equal(byPath.get('src/both.ts'), 'modified');
+    assert.equal(byPath.get('gone.ts'), 'deleted');
+    assert.equal(byPath.get('staged-gone.ts'), 'deleted');
+    assert.equal(byPath.get('conflict.ts'), 'conflicted');
+    assert.equal(byPath.get('both-added.ts'), 'conflicted');
+    assert.equal(byPath.get('type-change.ts'), 'modified');
+    assert.equal(byPath.has('ignored.log'), false, 'ignored files are not reported');
+  });
+
+  it('renames: the new path is renamed, the old path is not listed', () => {
+    const entries = parseGitPorcelain(z('R  src/new-name.ts', 'src/old-name.ts', '?? after.ts'));
+    assert.deepEqual(entries, [
+      { path: 'src/new-name.ts', status: 'renamed', origPath: 'src/old-name.ts' },
+      { path: 'after.ts', status: 'untracked' },
+    ]);
+  });
+
+  it('keeps spaces and unicode in names (no quoting with -z)', () => {
+    const [e] = parseGitPorcelain(z('?? docs/my notes ✓.md'));
+    assert.equal(e!.path, 'docs/my notes ✓.md');
+  });
+
+  it('ignores garbage and empty output', () => {
+    assert.deepEqual(parseGitPorcelain(''), []);
+    assert.deepEqual(parseGitPorcelain('x\0??\0'), []);
+  });
+});
+
+describe('git status: workspace paths', () => {
+  const entries = [
+    { path: 'app/src/a.ts', status: 'modified' as const },
+    { path: 'app/node_modules/x/index.js', status: 'untracked' as const },
+    { path: 'other/b.ts', status: 'untracked' as const },
+    { path: 'app/new.ts', status: 'untracked' as const },
+  ];
+
+  it('workspace = repo root: absolute paths under the workspace', () => {
+    const files = toWorkspaceFiles([{ path: 'src/a.ts', status: 'modified' }], '', 'd:/ws');
+    assert.deepEqual(files.files, [{ path: 'd:/ws/src/a.ts', status: 'modified' }]);
+  });
+
+  it('workspace inside the repo: keeps its own files, drops the rest and ignored folders', () => {
+    const { files, truncated } = toWorkspaceFiles(entries, 'app', 'd:/repo/app');
+    assert.deepEqual(files, [
+      { path: 'd:/repo/app/src/a.ts', status: 'modified' },
+      { path: 'd:/repo/app/new.ts', status: 'untracked' },
+    ]);
+    assert.equal(truncated, false);
+  });
+
+  it('caps the list so a repo with no .gitignore cannot flood the webview', () => {
+    const many = Array.from({ length: MAX_GIT_FILES + 10 }, (_, i) => ({ path: `f${i}.ts`, status: 'untracked' as const }));
+    const { files, truncated } = toWorkspaceFiles(many, '', 'd:/ws');
+    assert.equal(files.length, MAX_GIT_FILES);
+    assert.equal(truncated, true);
+  });
+
+  it('git:status payload schema accepts the list and rejects unknown statuses', () => {
+    assert.ok(GitStatusPayloadSchema.safeParse({ available: true, files: [{ path: 'd:/ws/a.ts', status: 'untracked' }] }).success);
+    assert.equal(GitStatusPayloadSchema.safeParse({ available: true, files: [{ path: 'a', status: 'weird' }] }).success, false);
+  });
+});
+
+describe('git status: keys and folders', () => {
+  it('gitKey ignores drive-letter and Windows path case, keeps POSIX case', () => {
+    assert.equal(gitKey('D:/Projects/App/a.ts'), gitKey('d:/projects/app/a.ts'));
+    assert.equal(gitKey('D:\\Projects\\a.ts'), gitKey('d:/projects/a.ts'));
+    assert.notEqual(gitKey('/home/u/A.ts'), gitKey('/home/u/a.ts'));
+  });
+
+  const FILES = [
+    { path: 'd:/ws/src/ui/new.tsx', status: 'untracked' as const },
+    { path: 'd:/ws/src/api/a.ts', status: 'modified' as const },
+    { path: 'd:/ws/src/api/deep/c.ts', status: 'conflicted' as const },
+    { path: 'd:/ws/docs/readme.md', status: 'added' as const },
+  ];
+  const view = (shown: string[], expanded: string[]) => ({
+    shown: new Set(shown.map(gitKey)),
+    expanded: new Set(expanded.map(gitKey)),
+  });
+
+  it('collapsed folders take the strongest status of anything below them; the workspace root gets none', () => {
+    // Every folder on the graph and closed: each one shows what is inside it.
+    const all = ['d:/ws/src', 'd:/ws/src/ui', 'd:/ws/src/api', 'd:/ws/src/api/deep', 'd:/ws/docs'];
+    const folders = folderGitStatuses(FILES, 'd:/ws', view(all, []));
+    assert.equal(folders.get(gitKey('d:/ws/src/ui')), 'untracked');
+    assert.equal(folders.get(gitKey('d:/ws/src/api/deep')), 'conflicted');
+    assert.equal(folders.get(gitKey('d:/ws/src/api')), 'conflicted');
+    assert.equal(folders.get(gitKey('d:/ws/src')), 'conflicted');
+    assert.equal(folders.get(gitKey('d:/ws/docs')), 'added');
+    assert.equal(folders.has(gitKey('d:/ws')), false);
+  });
+
+  it('like VS Code errors: opening a folder moves its colour to what is inside', () => {
+    // src open, showing ui (closed) and api (open, showing a.ts and deep (closed)).
+    const folders = folderGitStatuses(
+      FILES,
+      'd:/ws',
+      view(['d:/ws/src', 'd:/ws/src/ui', 'd:/ws/src/api', 'd:/ws/src/api/a.ts', 'd:/ws/src/api/deep', 'd:/ws/docs'], ['d:/ws/src', 'd:/ws/src/api']),
+    );
+    assert.equal(folders.has(gitKey('d:/ws/src')), false, 'open: its children carry the colour');
+    assert.equal(folders.has(gitKey('d:/ws/src/api')), false, 'open: a.ts and deep carry it');
+    assert.equal(folders.get(gitKey('d:/ws/src/ui')), 'untracked', 'closed');
+    assert.equal(folders.get(gitKey('d:/ws/src/api/deep')), 'conflicted', 'closed');
+    assert.equal(folders.get(gitKey('d:/ws/docs')), 'added', 'closed');
+  });
+
+  it('an open folder keeps the colour of a change the graph does not show (hidden file / folder)', () => {
+    const files = [
+      { path: 'd:/ws/src/tsconfig.json', status: 'modified' as const }, // never a graph node
+      { path: 'd:/ws/lib/types.d.ts', status: 'untracked' as const }, // generated: hidden
+      { path: 'd:/ws/lib/shown.ts', status: 'staged' as const },
+      { path: 'd:/ws/root.json', status: 'modified' as const },
+    ];
+    const folders = folderGitStatuses(files, 'd:/ws', view(['d:/ws/src', 'd:/ws/lib', 'd:/ws/lib/shown.ts'], ['d:/ws/src', 'd:/ws/lib']));
+    assert.equal(folders.get(gitKey('d:/ws/src')), 'modified');
+    assert.equal(folders.get(gitKey('d:/ws/lib')), 'untracked', 'only the hidden file counts for an open folder');
+    assert.equal(folders.has(gitKey('d:/ws')), false, 'the root never');
+  });
+
+  it('folders not on the graph get nothing (their visible ancestor carries it)', () => {
+    const folders = folderGitStatuses(FILES, 'd:/ws', view(['d:/ws/src'], []));
+    assert.deepEqual([...folders.keys()], [gitKey('d:/ws/src')]);
+    assert.equal(folders.get(gitKey('d:/ws/src')), 'conflicted');
+  });
+});
+
+describe('git diff -U0: changed line ranges (new side)', () => {
+  it('reads hunk headers; pure deletions mark the line they follow', () => {
+    const diff = [
+      'diff --git a/a.ts b/a.ts',
+      '--- a/a.ts',
+      '+++ b/a.ts',
+      '@@ -3,2 +3,4 @@ export function f() {',
+      '-x',
+      '+y',
+      '@@ -10 +12 @@',
+      '@@ -20,3 +21,0 @@',
+      '@@ -0,0 +1,2 @@',
+    ].join('\n');
+    assert.deepEqual(parseDiffRanges(diff), [
+      [3, 6],
+      [12, 12],
+      [21, 21],
+      [1, 2],
+    ]);
+    assert.deepEqual(parseDiffRanges(''), []);
+  });
+});
+
+describe('GIT_WATCH_GLOB: files a commit, checkout, merge or stage always touches', () => {
+  it('matches the index, HEAD, the reflog and branch refs; not objects or worktree files', () => {
+    const hit = (p: string) => posix.matchesGlob(p, GIT_WATCH_GLOB);
+    for (const p of ['.git/index', '.git/HEAD', '.git/MERGE_HEAD', '.git/logs/HEAD', '.git/refs/heads/main', '.git/refs/heads/feat/x', '.git/packed-refs']) {
+      assert.ok(hit(p), p);
+    }
+    for (const p of ['.git/objects/ab/cdef', '.git/index.lock', 'src/a.ts', '.git/logs/refs/heads/main']) {
+      assert.equal(hit(p), false, p);
+    }
+  });
+});
+

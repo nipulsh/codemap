@@ -66,7 +66,7 @@ Worker is **not** started yet — `WorkerPool` creates the thread lazily on firs
 Two callers may request bootstrap:
 
 1. Command handler: `void panel.bootstrap()`
-2. Webview mount: `postToExtension({ type: 'ready' })` → `handleWebviewMessage` → `bootstrap()`
+2. Webview mount: `postToExtension({ type: 'ready' })` → `handleWebviewMessage` → `onWebviewReady()` → `bootstrap()` (or `explorer.resend()` when the graph is already built, e.g. after a webview reload)
 
 `ArchitecturePanel.busy` ensures only one bootstrap/refresh runs at a time. The second call returns early if the first is still running; if the first finished, a second bootstrap resets the graph (usually fine because the first already completed).
 
@@ -157,7 +157,7 @@ User sees the workspace root and immediate children.
 ## 7. Expand folder (example follow-on)
 
 ```
-User double-clicks Folder node
+User clicks Folder node
         ↓
 ArchitectureGraph posts { type: 'folder:expand', path }
         ↓

@@ -11,6 +11,7 @@ import {
   type Edge,
   type Node,
   type NodeTypes,
+  SelectionMode,
 } from '@xyflow/react';
 import type { GraphPatch, GraphSnapshot } from '../../../shared/graph';
 import { layoutGraph, layoutNewNodes, nodeSize } from '../layout/autoLayout';
@@ -31,13 +32,19 @@ import {
   type ArchitectureNodeData,
 } from './Nodes';
 import { postToExtension, type LiveChangeBatch } from '../hooks/useExtensionMessages';
-import type { ChangeMarks } from '../../../shared/liveChanges';
+import { gitKey, type ChangeMarks, type GitStatusFile } from '../../../shared/liveChanges';
 import {
   applyChangeMarkClasses,
+  applyGitStatusClasses,
+  gitLegendItems,
   planIncrementalLayout,
   summarizeChangeBatch,
 } from '../liveChangeMarks';
 import type { TraceLayoutNode } from '../routeTrace/layoutTraceByDepth';
+import type { FocusRequest } from '../hooks/useSymbolIndex';
+import { importFlowDecor } from '../importFlow';
+import { autoSummaryKey, canvasDragProps, nodeGestureAction, GRAPH_SELECTION_PROPS, graphKeyAction, selectNodes } from '../nodeGesture';
+import { applyImportVisibility, canTrace, summarizeTarget } from '../importTrace';
 
 const nodeTypes: NodeTypes = {
   workspace: WorkspaceNode,
@@ -66,14 +73,41 @@ interface Props {
   searchQuery?: string;
   /** Live-update marks: added → neon green border, modified → amber. */
   changeMarks?: ChangeMarks;
+  /** Git status of workspace files: node border colours (until committed). */
+  gitFiles?: readonly GitStatusFile[];
+  /**
+   * Click on a new / changed file; `key` = file + Git status. Returns true when
+   * this was the first such click (the app opened its summary and traced its
+   * imports & exports); the app remembers keys across webview reloads.
+   */
+  onChangedFileFirstClick?: (nodeId: string, filePath: string, key: string) => boolean;
   /** Latest live batch, shown as a "N new — Jump" toast. */
   changeBatch?: LiveChangeBatch | null;
   /** Clicking a marked node clears its mark. */
   onNodeSeen?: (nodeId: string) => void;
   onDismissChangeBatch?: () => void;
+  /** Center on this node once it is laid out (search result reveal). */
+  focusRequest?: FocusRequest | null;
+  /** Export → import flow on import edges (toolbar "Flow" toggle). */
+  importFlow?: boolean;
+  /** Pointer entered (id) or left (null) a node: the toolbar shows its full name. */
+  onNodeHover?: (nodeId: string | null) => void;
+  /**
+   * Import lines to show. Import lines are hidden unless listed here (the
+   * trace panel's checked rows) or the edge filter is Imports / Dynamic Imports.
+   */
+  shownImportEdgeIds?: ReadonlySet<string>;
+  /** Right-click → "Trace imports & exports" on a file or symbol node. */
+  onNodeTrace?: (nodeId: string) => void;
+  /** The node the trace panel is open for (outlined). */
+  tracedNodeId?: string | null;
 }
 
+const NO_EDGE_IDS: ReadonlySet<string> = new Set();
+
 const NO_MARKS: ChangeMarks = new Map();
+
+const NO_GIT_FILES: readonly GitStatusFile[] = [];
 
 function ArchitectureGraphInner({
   snapshot,
@@ -89,9 +123,17 @@ function ArchitectureGraphInner({
   edgeFilter = 'all',
   searchQuery = '',
   changeMarks = NO_MARKS,
+  gitFiles = NO_GIT_FILES,
+  onChangedFileFirstClick,
   changeBatch = null,
   onNodeSeen,
   onDismissChangeBatch,
+  focusRequest = null,
+  importFlow = false,
+  onNodeHover,
+  shownImportEdgeIds = NO_EDGE_IDS,
+  onNodeTrace,
+  tracedNodeId = null,
 }: Props) {
   const [layoutNodes, setLayoutNodes, onNodesChange] = useNodesState<Node>([]);
   const [layoutEdges, setLayoutEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -130,6 +172,8 @@ function ArchitectureGraphInner({
       traceDepth: n.metadata?.traceDepth as number | undefined,
       traceResolution: n.metadata?.traceResolution as ArchitectureNodeData['traceResolution'],
       relativePath: n.metadata?.relativePath as string | undefined,
+      emptyNote: n.metadata?.emptyNote as string | undefined,
+      parsing: n.metadata?.parsing === true,
       staticTrace: !!n.metadata?.staticTrace || n.kind === 'Route',
       overlayObservation: n.metadata?.overlayObservation as ArchitectureNodeData['overlayObservation'],
       overlayMetricsLabel: n.metadata?.overlayMetricsLabel as string | undefined,
@@ -172,6 +216,7 @@ function ArchitectureGraphInner({
                       ? 'async'
                       : undefined,
         style: edgeStyle(e.kind, asyncFlow, isCycle),
+        data: { kind: e.kind, names: Array.isArray(e.metadata?.names) ? (e.metadata.names as string[]) : undefined },
       };
     });
   }, []);
@@ -325,25 +370,40 @@ function ArchitectureGraphInner({
 
   const onNodeMouseEnter = useCallback((_: React.MouseEvent, node: Node) => {
     setHoveredNodeId(node.id);
-  }, []);
+    onNodeHover?.(node.id);
+  }, [onNodeHover]);
 
   const onNodeMouseLeave = useCallback(() => {
     setHoveredNodeId(null);
-  }, []);
+    onNodeHover?.(null);
+  }, [onNodeHover]);
+
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const onEdgeMouseEnter = useCallback((_e: React.MouseEvent, edge: Edge) => setHoveredEdgeId(edge.id), []);
+  const onEdgeMouseLeave = useCallback(() => setHoveredEdgeId(null), []);
+
+  // Import lines are hidden unless traced (or the Imports filter is on).
+  const importVisible = useMemo(() => {
+    if (traceMode) {
+      return { nodes: layoutNodes, edges: layoutEdges };
+    }
+    const showAll = edgeFilter === 'imports' || edgeFilter === 'dynamicImport';
+    return applyImportVisibility(layoutNodes, layoutEdges, shownImportEdgeIds, showAll);
+  }, [layoutNodes, layoutEdges, shownImportEdgeIds, edgeFilter, traceMode]);
 
   const visibleEdges = useMemo(() => {
     if (traceMode) {
       return layoutEdges;
     }
-    return filterEdges(layoutEdges, edgeFilter);
-  }, [layoutEdges, edgeFilter, traceMode]);
+    return filterEdges(importVisible.edges, edgeFilter);
+  }, [layoutEdges, importVisible, edgeFilter, traceMode]);
 
   const visibleNodes = useMemo(() => {
     if (traceMode) {
       return layoutNodes;
     }
-    return filterNodes(layoutNodes, visibleEdges, edgeFilter);
-  }, [layoutNodes, visibleEdges, edgeFilter, traceMode]);
+    return filterNodes(importVisible.nodes, visibleEdges, edgeFilter);
+  }, [layoutNodes, importVisible, visibleEdges, edgeFilter, traceMode]);
 
   const hoveredNodes = useMemo(() => {
     if (!hoveredNodeId || traceMode) {
@@ -380,13 +440,24 @@ function ArchitectureGraphInner({
     if (traceMode) {
       return hoveredNodes;
     }
-    return applyChangeMarkClasses(
-      applySearchToNodes(hoveredNodes, searchQuery),
-      changeMarks,
+    const marked = applyGitStatusClasses(
+      applyChangeMarkClasses(applySearchToNodes(hoveredNodes, searchQuery), changeMarks),
+      gitFiles,
+      snapshot.workspaceRoot,
     );
-  }, [hoveredNodes, searchQuery, traceMode, changeMarks]);
+    if (!tracedNodeId) {
+      return marked;
+    }
+    return marked.map((n) =>
+      n.id === tracedNodeId ? { ...n, className: `${n.className ?? ''} cm-traced`.trim() } : n,
+    );
+  }, [hoveredNodes, searchQuery, traceMode, changeMarks, gitFiles, snapshot.workspaceRoot, tracedNodeId]);
 
-  const edges = useMemo(() => {
+  useEffect(() => {
+    shownIdsRef.current = new Set(nodes.map((n) => n.id));
+  }, [nodes]);
+
+  const highlightedEdges = useMemo(() => {
     if (!hoveredNodeId || traceMode) {
       return visibleEdges;
     }
@@ -402,83 +473,212 @@ function ArchitectureGraphInner({
     });
   }, [visibleEdges, hoveredNodeId, traceMode]);
 
-  const onNodeDoubleClick = useCallback(
-    (event: React.MouseEvent, node: Node) => {
+  // Export → import flow + hover names; applied after layout, so toggling never re-lays out.
+  const edges = useMemo(() => {
+    if (traceMode) {
+      return highlightedEdges;
+    }
+    return highlightedEdges.map((edge) => {
+      const data = edge.data as { kind?: string; names?: string[] } | undefined;
+      const decor = importFlowDecor(data?.kind ?? '', importFlow, data?.names, edge.id === hoveredEdgeId);
+      if (!decor.flow && decor.label === undefined) {
+        return edge;
+      }
+      return {
+        ...edge,
+        ...(decor.flow
+          ? {
+              className: `${edge.className ?? ''} ${decor.className}`.trim(),
+              markerStart: decor.markerStart,
+              animated: decor.animated,
+            }
+          : {}),
+        ...(decor.label !== undefined ? { label: decor.label } : {}),
+      };
+    });
+  }, [highlightedEdges, importFlow, hoveredEdgeId, traceMode]);
+
+  // Folders and files toggle on a single click; functions on double-click (see nodeGesture.ts).
+  const postGesture = useCallback(
+    (gesture: 'click' | 'dblclick', event: React.MouseEvent, node: Node) => {
       const data = node.data as ArchitectureNodeData;
-
-      if (traceMode) {
-        if (data.traceResolution === 'external' || data.traceResolution === 'unresolved') {
-          return;
-        }
-        if (data.filePath) {
-          postToExtension({
-            type: 'node:open',
-            payload: { filePath: data.filePath, line: data.line },
-          });
-        }
-        return;
-      }
-
-      // Ctrl/Cmd + double-click opens in editor
-      if (event.ctrlKey || event.metaKey) {
-        if (data.filePath) {
-          postToExtension({
-            type: 'node:open',
-            payload: { filePath: data.filePath, line: data.line },
-          });
-        }
-        return;
-      }
-
-      const expanded = !!data.expanded;
-
-      if (data.kind === 'Workspace' || data.kind === 'Folder') {
-        if (!data.filePath) {
-          return;
-        }
-        postToExtension({
-          type: expanded ? 'folder:collapse' : 'folder:expand',
-          payload: { path: data.filePath },
-        });
-        return;
-      }
-
-      if (data.kind === 'File') {
-        if (!data.filePath) {
-          return;
-        }
-        postToExtension({
-          type: expanded ? 'file:collapse' : 'file:expand',
-          payload: { path: data.filePath },
-        });
-        return;
-      }
-
-      if (
-        data.kind === 'Function' ||
-        data.kind === 'Component' ||
-        data.kind === 'Class'
-      ) {
-        postToExtension({
-          type: expanded ? 'function:collapse' : 'function:expand',
-          payload: { nodeId: node.id },
-        });
+      const message = nodeGestureAction({
+        gesture,
+        nodeId: node.id,
+        kind: data.kind,
+        filePath: data.filePath,
+        line: data.line,
+        expanded: !!data.expanded,
+        traceMode,
+        modifier: event.ctrlKey || event.metaKey,
+        clickCount: event.detail || 1,
+        traceResolution: data.traceResolution,
+        selecting: event.shiftKey,
+      });
+      if (message) {
+        postToExtension(message);
       }
     },
     [traceMode],
   );
 
+  // Plain drag pans; holding Shift turns a drag on the empty canvas into a selection box.
+  const [shiftHeld, setShiftHeld] = useState(false);
+  useEffect(() => {
+    const sync = (e: KeyboardEvent) => setShiftHeld(e.shiftKey);
+    const release = () => setShiftHeld(false);
+    window.addEventListener('keydown', sync);
+    window.addEventListener('keyup', sync);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('keydown', sync);
+      window.removeEventListener('keyup', sync);
+      window.removeEventListener('blur', release);
+    };
+  }, []);
+  const dragProps = useMemo(() => canvasDragProps(shiftHeld), [shiftHeld]);
+
+  const onNodeDoubleClick = useCallback(
+    (event: React.MouseEvent, node: Node) => postGesture('dblclick', event, node),
+    [postGesture],
+  );
+
+  const gitFileStatus = useMemo(() => new Map(gitFiles.map((f) => [gitKey(f.path), f.status])), [gitFiles]);
   const onNodeClick = useCallback(
-    (_event: React.MouseEvent, node: Node) => {
+    (event: React.MouseEvent, node: Node) => {
+      if (event.shiftKey) {
+        return; // Shift + click only changes the selection (React Flow handles it)
+      }
       if (overlayMode && onNodeSelect) {
         onNodeSelect(node.id);
       }
       if (!traceMode) {
         onNodeSeen?.(node.id);
+        const data = node.data as ArchitectureNodeData;
+        const key =
+          (event.detail || 1) <= 1
+            ? autoSummaryKey({
+                kind: data.kind,
+                filePath: data.filePath,
+                gitStatus: data.filePath ? gitFileStatus.get(gitKey(data.filePath)) : undefined,
+                modifier: event.ctrlKey || event.metaKey,
+              })
+            : undefined;
+        if (key && data.filePath && onChangedFileFirstClick?.(node.id, data.filePath, key) && data.expanded) {
+          return; // already open: this click shows what changed, it does not collapse the file
+        }
       }
+      postGesture('click', event, node);
     },
-    [overlayMode, onNodeSelect, traceMode, onNodeSeen],
+    [overlayMode, onNodeSelect, traceMode, onNodeSeen, postGesture, gitFileStatus, onChangedFileFirstClick],
   );
+
+  // Right-click menu: "Trace imports & exports" (files and symbols) and
+  // "Summarize" (files).
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<{
+    x: number;
+    y: number;
+    nodeId: string;
+    label: string;
+    /** Set when the node can be traced. */
+    trace: boolean;
+    /** Set when the node can be summarized: a file, or one function / component / class in it. */
+    summarize?: { filePath: string; symbol?: { name: string; line?: number } };
+  } | null>(null);
+  const onNodeContextMenu = useCallback(
+    (event: React.MouseEvent, node: Node) => {
+      event.preventDefault();
+      const data = node.data as ArchitectureNodeData;
+      const trace = !!onNodeTrace && canTrace(data.kind, data.filePath);
+      const summarize = summarizeTarget({ id: node.id, kind: data.kind, filePath: data.filePath, line: data.line });
+      if (traceMode || (!trace && !summarize)) {
+        setMenu(null);
+        return;
+      }
+      const box = wrapRef.current?.getBoundingClientRect();
+      setMenu({
+        x: event.clientX - (box?.left ?? 0),
+        y: event.clientY - (box?.top ?? 0),
+        nodeId: node.id,
+        label: data.label,
+        trace,
+        summarize,
+      });
+    },
+    [traceMode, onNodeTrace],
+  );
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  // Ctrl/Cmd + A selects every node shown; Esc clears the selection.
+  const shownIdsRef = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      const action = graphKeyAction({
+        key: e.key,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+        editable:
+          !!target &&
+          (target.isContentEditable || !!target.closest('input, textarea, select, [contenteditable="true"]')),
+      });
+      if (!action) {
+        return;
+      }
+      if (action === 'select-all') {
+        e.preventDefault(); // not the browser's select-all-text
+        setLayoutNodes((ns) => selectNodes(ns, shownIdsRef.current));
+      } else {
+        setLayoutNodes((ns) => selectNodes(ns, new Set()));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [setLayoutNodes]);
+  useEffect(() => {
+    if (!menu) {
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenu(null);
+      }
+    };
+    // Any press outside the menu (a node, the toolbar, the panel) closes it.
+    const onDown = (e: PointerEvent) => {
+      if (!(e.target instanceof Element) || !e.target.closest('.cm-context-menu')) {
+        setMenu(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown, true);
+    };
+  }, [menu]);
+  // The node under the menu left the graph (collapsed elsewhere): drop the menu.
+  useEffect(() => {
+    if (menu && !layoutNodes.some((n) => n.id === menu.nodeId)) {
+      setMenu(null);
+    }
+  }, [menu, layoutNodes]);
+
+  // Search reveal: the node may arrive in a later patch, so wait for it.
+  const handledFocus = useRef(0);
+  useEffect(() => {
+    if (!focusRequest || handledFocus.current === focusRequest.seq) {
+      return;
+    }
+    if (!layoutNodes.some((n) => n.id === focusRequest.nodeId)) {
+      return;
+    }
+    handledFocus.current = focusRequest.seq;
+    void fitView({ nodes: [{ id: focusRequest.nodeId }], padding: 0.4, duration: 300, maxZoom: 1.2 });
+  }, [focusRequest, layoutNodes, fitView]);
 
   // Live-update toast: never moves the camera on its own; "Jump" does.
   const batchIds = useMemo(() => {
@@ -503,6 +703,7 @@ function ArchitectureGraphInner({
     });
   }, [batchIds, fitView]);
 
+  const gitLegend = useMemo(() => gitLegendItems(gitFiles), [gitFiles]);
   const legend = useMemo(
     () => (
       <div className="cm-legend">
@@ -528,18 +729,66 @@ function ArchitectureGraphInner({
             <span className="cm-legend-item cm-legend-imports">imports</span>
             <span className="cm-legend-item cm-legend-dynamic">dynamic</span>
             <span className="cm-legend-item cm-legend-async">async</span>
-            <span className="cm-legend-item cm-legend-change-added">new</span>
-            <span className="cm-legend-item cm-legend-change-modified">modified</span>
+            <span className="cm-legend-item cm-legend-change-added" title="Created since you opened the graph (click to clear)">
+              just added
+            </span>
+            <span className="cm-legend-item cm-legend-change-modified" title="Changed since you opened the graph (click to clear)">
+              just changed
+            </span>
+            {gitLegend.map((g) => (
+              <span key={g.status} className={`cm-legend-item cm-legend-git cm-legend-git-${g.status}`} title="Git status (until committed). A closed folder shows the strongest status inside it; open it to see which files.">
+                {g.label}
+              </span>
+            ))}
           </>
         )}
       </div>
     ),
-    [traceMode, overlayMode],
+    [traceMode, overlayMode, gitLegend],
   );
 
   return (
-    <div className="cm-graph-wrap">
+    <div className="cm-graph-wrap" ref={wrapRef}>
       {legend}
+      {menu ? (
+        <div
+          className="cm-context-menu"
+          role="menu"
+          style={{ left: menu.x, top: menu.y }}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {menu.trace ? (
+            <button
+              type="button"
+              role="menuitem"
+              autoFocus
+              onClick={() => {
+                onNodeTrace?.(menu.nodeId);
+                setMenu(null);
+              }}
+            >
+              Trace imports &amp; exports
+              <span className="cm-context-menu-sub">{menu.label}</span>
+            </button>
+          ) : null}
+          {menu.summarize ? (
+            <button
+              type="button"
+              role="menuitem"
+              autoFocus={!menu.trace}
+              onClick={() => {
+                postToExtension({ type: 'file:summarize', payload: menu.summarize! });
+                setMenu(null);
+              }}
+            >
+              Summarize
+              <span className="cm-context-menu-sub">
+                {menu.summarize.symbol ? 'What this function does, calls and is used by' : 'Opens a summary panel on the right'}
+              </span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {!traceMode && changeBatch && batchIds.length > 0 ? (
         <div className="cm-live-toast" role="status" aria-live="polite">
           <span className="cm-live-dot" aria-hidden />
@@ -564,8 +813,20 @@ function ArchitectureGraphInner({
         onEdgesChange={onEdgesChange}
         onNodeMouseEnter={onNodeMouseEnter}
         onNodeMouseLeave={onNodeMouseLeave}
+        onEdgeMouseEnter={onEdgeMouseEnter}
+        onEdgeMouseLeave={onEdgeMouseLeave}
         onNodeDoubleClick={onNodeDoubleClick}
         onNodeClick={onNodeClick}
+        onNodeContextMenu={onNodeContextMenu}
+        onPaneClick={closeMenu}
+        onPaneContextMenu={(e) => {
+          e.preventDefault();
+          closeMenu();
+        }}
+        onMoveStart={closeMenu}
+        {...GRAPH_SELECTION_PROPS}
+        {...dragProps}
+        selectionMode={SelectionMode.Partial}
         nodeTypes={nodeTypes}
         fitView={false}
         minZoom={0.05}

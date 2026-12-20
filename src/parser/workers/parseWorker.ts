@@ -77,3 +77,6 @@ port.on('message', (msg: WorkerInbound) => {
 });
 
 void workerData;
+
+// Everything above (TypeScript included) is loaded: the pool may start the next worker.
+port.postMessage({ type: 'ready' } satisfies WorkerOutbound);

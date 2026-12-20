@@ -35,6 +35,8 @@ export const TraceCallNodeSchema = z.object({
   depth: z.number(),
   resolution: z.enum(['resolved', 'unresolved', 'external']),
   cycleTargetId: z.string().optional(),
+  via: z.enum(['jsx', 'new']).optional(),
+  module: z.string().max(512).optional(),
 });
 
 export const TraceCallEdgeSchema = z.object({
@@ -43,6 +45,8 @@ export const TraceCallEdgeSchema = z.object({
   kind: z.literal('calls'),
   resolved: z.boolean(),
   isCycle: z.boolean().optional(),
+  /** Call-site line in the caller. */
+  line: z.number().optional(),
 });
 
 export const TraceUnresolvedCallSchema = z.object({
@@ -70,6 +74,37 @@ export const StaticRouteTraceSchema = z.object({
   limitations: z.array(z.string()),
 });
 
+/** One function the route tracer's "by function" mode can start from. */
+export const FunctionCatalogEntrySchema = z.object({
+  /** `${normalizedFilePath}#${name}` */
+  key: z.string(),
+  name: z.string(),
+  filePath: z.string(),
+  relativePath: z.string(),
+  line: z.number(),
+  kind: z.string(),
+});
+
+/** Static call chain from one function (see CallChainAnalyzer.analyzeFunction). */
+export const StaticFunctionTraceSchema = z.object({
+  key: z.string(),
+  functionName: z.string(),
+  filePath: z.string(),
+  entry: TraceCallNodeSchema.optional(),
+  nodes: z.array(TraceCallNodeSchema),
+  edges: z.array(TraceCallEdgeSchema),
+  maxDepth: z.number(),
+  truncated: z.boolean(),
+  unresolved: z.array(TraceUnresolvedCallSchema),
+  limitations: z.array(z.string()),
+  error: z.string().optional(),
+});
+
+/** Upper bound for a user-requested function trace depth (mirrors src/routes/types.ts). */
+export const MAX_FUNCTION_TRACE_DEPTH = 20;
+/** Longest function name the host accepts in a function-flow request. */
+export const MAX_FUNCTION_NAME_LENGTH = 512;
+
 export const RouteTraceDataSchema = z.object({
   routes: z.array(RouteDefinitionSchema),
   traces: z.array(StaticRouteTraceSchema),
@@ -92,11 +127,15 @@ export const RouteTraceDataSchema = z.object({
       }),
     )
     .optional(),
+  /** Workspace functions for the "by function" tab (absent from older hosts). */
+  functions: z.array(FunctionCatalogEntrySchema).optional(),
 });
 
 export type RouteDefinitionWire = z.infer<typeof RouteDefinitionSchema>;
 export type StaticRouteTraceWire = z.infer<typeof StaticRouteTraceSchema>;
 export type RouteTraceDataWire = z.infer<typeof RouteTraceDataSchema>;
+export type FunctionCatalogEntryWire = z.infer<typeof FunctionCatalogEntrySchema>;
+export type StaticFunctionTraceWire = z.infer<typeof StaticFunctionTraceSchema>;
 
 export type ViewMode = 'architecture' | 'route-trace';
 

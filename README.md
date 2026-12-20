@@ -40,14 +40,14 @@ Built with **React Flow**, **ELK**, and a worker-thread TypeScript parser so lar
 
 ## Why CodeMap?
 
-Most architecture tools try to draw the entire repository at once. CodeMap does the opposite: it paints the workspace root in under ~200ms, then expands only what you double-click. That keeps exploration fast, memory bounded, and honest about what static analysis can see.
+Most architecture tools try to draw the entire repository at once. CodeMap does the opposite: it paints the workspace root in under ~200ms, then expands only what you click. That keeps exploration fast, memory bounded, and honest about what static analysis can see.
 
 ```mermaid
 flowchart LR
     subgraph lazy["Lazy explorer"]
         A[Open panel] --> B[Root folders]
-        B --> C[Double-click folder]
-        C --> D[Double-click file]
+        B --> C[Click folder]
+        C --> D[Click file]
         D --> E[Symbols + calls]
     end
     subgraph eager["Eager analysis"]
@@ -77,8 +77,8 @@ GitHub renders the sections below as **expandable panels** — click each headin
 
 1. `F5` → Extension Development Host
 2. Command Palette → **CodeMap: Open Architecture**
-3. Double-click a folder → file → function
-4. `Ctrl/Cmd+double-click` any node → jump to source
+3. Click a folder → click a file → double-click a function
+4. `Ctrl/Cmd+click` a file (or `Ctrl/Cmd+double-click` a function) → jump to source
 
 ```mermaid
 sequenceDiagram
@@ -86,7 +86,7 @@ sequenceDiagram
     participant UI as Webview graph
     participant Host as Extension host
     participant Worker as Parser worker
-    You->>UI: Double-click file node
+    You->>UI: Click file node
     UI->>Host: expand:file
     Host->>Worker: parseFile (high priority)
     Worker-->>Host: symbols + imports
@@ -105,8 +105,13 @@ Block colours (also shown as a legend in the toolbar; hover a chip for details):
 
 | Gesture | Result |
 |---------|--------|
-| Double-click folder | List immediate children |
-| Double-click file | List its function / component names (syntax-only parse; no import edges by default) |
+| Click folder | List immediate children (click again to collapse) |
+| Click file | List its function / component names and connect it to the files it imports ("no functions or imports" if neither) |
+| Toolbar search | Workspace-wide symbol search (functions, classes, methods, …) from the SQLite index; pick a result to reveal + open it |
+| **Clean index** / `CodeMap: Clean Symbol Index` | Drop old versions and deleted files from the index |
+| Right-click a file (Explorer, editor, tab or a file node on the graph) → **Summarize** | Summary panel on the right: packages in `package.json`, README overview / outline, functions, classes and enums in code — no AI model |
+| **Flow** (toolbar) | Arrows + moving dashes on import edges, exporting file → importing file; hover an import edge for the imported names |
+| **?** icon (toolbar, right) | Hover or Tab to it: every gesture, search key, toolbar button and command |
 | Double-click function | Resolve direct callees |
 | Ctrl/Cmd+double-click | Open file at symbol line |
 
@@ -127,6 +132,7 @@ Block colours (also shown as a legend in the toolbar; hover a chip for details):
 2. Click **Route Trace** in the toolbar
 3. Pick a route from the selector
 4. Drag the depth slider — graph filters instantly (no re-analysis)
+5. Or switch the sidebar to **Functions**: pick any function to see its call flow. The main flow runs left to right; utilities, library calls and side calls branch downward (`+N` to expand, ↗ to open the source). Clicking a node keeps the graph as it is; pick another function in the list to trace from it.
 
 ```mermaid
 flowchart TB
@@ -281,13 +287,16 @@ quadrantChart
 | **Express route intelligence** | AST extraction of `app.get`, routers, mounts, nested prefixes |
 | **Static call tracing** | Multi-hop BFS from route handlers (configurable depth) |
 | **Route trace UI** | Dedicated view with route selector, depth filter, source navigation |
+| **Variable tracing** | Route Trace → Variables: where a state / store / module value / query key is created, read, updated and deleted — through props, imports, dispatches and requests down to the API route and DB call |
 | **Runtime overlay** | Observed / unobserved / runtime-only badges on the trace graph |
 | **Architecture docs** | Deterministic `PROJECT_ARCHITECTURE.md` + agent context |
-| **Multi-layer caching** | In-memory + disk persistence under `~/.codemap/cache` |
+| **Git status borders** | New / modified / staged / renamed / deleted / conflicted files get their own border colour; the first click on one opens a **What changed** summary and its import arrows |
+| **File summaries** | Right-click → Summarize: functions and what they do, packages, README outline — no AI model, nothing leaves your machine |
+| **Multi-layer caching** | In-memory + SQLite symbol index / parse cache in VS Code workspace storage |
 | **Parallel parsing** | Worker-thread TypeScript AST in a priority pool |
 | **Production hardening** | Benchmarks, retention policies, cancellation, failure recovery |
 
-**Limits:** static analysis only for structure. Dynamic dispatch and runtime-only calls may be missing (shown in UI banners).
+**Limits:** static analysis only for structure. Dynamic dispatch and runtime-only calls may be missing (noted in the toolbar **?** help).
 
 ---
 
@@ -391,7 +400,9 @@ The client finds the server through `~/.codemap/runtime/endpoint.json`, or `CODE
 | **CodeMap: Start / Stop Runtime Trace Server** | Accept traces from instrumented apps (loopback only) |
 | **CodeMap: Copy Runtime Trace Env Vars** | Copy endpoint + token for apps that can't read the endpoint file |
 | Double-click folder / file / function | Progressive expansion |
+| Drag empty canvas · Shift + drag | Move the canvas · draw a selection box |
 | Ctrl/Cmd+double-click | Open source at symbol |
+| First click on a coloured (new / changed) file | Summary panel with **What changed**, plus its import / export arrows |
 
 ---
 
@@ -405,7 +416,7 @@ flowchart TD
     B --> D[FolderCache / FileCache / FunctionCache]
     W --> C
     W --> R[RouteAnalyzer / CallChainAnalyzer]
-    D --> E[FileSystemDiskCache]
+    D --> E[SQLite index]
     C --> F[Graph Updates]
     R --> F
     F --> G[Webview — React Flow]

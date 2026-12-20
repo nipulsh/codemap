@@ -148,7 +148,8 @@ Both the command and the webview `ready` message call `bootstrap()`:
 | Scenario | Behavior |
 |----------|----------|
 | Command bootstrap still running when `ready` arrives | Second call returns early (`busy`) |
-| Command finished before `ready` | Second bootstrap resets root graph (usually identical) |
+| Command finished before `ready` | `ready` re-sends the built graph (`resend()`), no second bootstrap |
+| Webview reloaded later (panel opened beside it, moved) | Its new `ready` gets the current graph back; expansions kept |
 | Panel revealed again | `createOrShow` returns existing; command still calls `bootstrap` again |
 
 This is intentional simplicity rather than a complex “already bootstrapped” flag. **Assumption:** double bootstrap after open is acceptable.

@@ -74,9 +74,14 @@ describe('WorkerPool priority', () => {
     }
   });
 
-  it('still uses every worker in parallel', async () => {
+  it('still uses every worker in parallel once the pool has grown', async () => {
     const pool = new WorkerPool({ workerScript: orderedWorker, numWorkers: 3 });
     try {
+      // Grow the pool first (workers start one at a time while work waits).
+      await Promise.all(Array.from({ length: 60 }, (_, i) => pool.parseFiles({
+        workspaceRoot: '/ws', files: [{ absolutePath: `/ws/warm${i}.ts` }], tsconfigs: [], priority: 'low',
+      })));
+      assert.equal(pool.stats().workers, 3);
       const tasks = Array.from({ length: 3 }, (_, i) =>
         pool.parseFiles({
           workspaceRoot: '/ws',

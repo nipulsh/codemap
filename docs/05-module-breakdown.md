@@ -47,7 +47,7 @@ Per-module deep dive for `shared/` and `src/`. For each: purpose, exports, key t
 
 **Exports:** `activate`, `deactivate`
 
-**Key flow:** Register `codemap.openArchitecture` and `codemap.refreshGraph`.
+**Key flow:** Register `codemap.openArchitecture`, `codemap.refreshGraph`, `codemap.openRouteTrace`, `codemap.cleanSymbolIndex`, the architecture-document and runtime-server commands, and `codemap.summarizeFile` (`registerSummaryCommands`).
 
 **Used by:** VS Code via `out/extension.js`.
 
@@ -94,11 +94,23 @@ Per-module deep dive for `shared/` and `src/`. For each: purpose, exports, key t
 ```
 bootstrap → maps + full emit
 expand* → ensure data → patch maps → emit patch
-collapse* → collectDescendants → remove → emit patch
+collapse* → collectCollapse (mark-and-sweep over childrenOf) → remove → emit patch
 refresh → snapshot expanded sets → clear → bootstrap → re-expand
 ```
 
-Private helpers: `ensureParsed`, `patch`, `trackChild`, `collectDescendants`, `rewireCallsToFile`, etc.
+Private helpers: `ensureParsed`, `patch`, `trackChild`, `collectCollapse`, `rewireCallsToFile`, etc.
+
+---
+
+## `src/explorer/gitStatus.ts`
+
+**Purpose:** Git status of workspace files for node borders, and one file's change for its summary.
+
+- `GitStatusService.read()` → `git status --porcelain=v1 -z -uall`, mapped from repo paths to workspace paths, capped at 5000 files. Never throws: `{ available: false }` when untrusted, not a repo or git fails.
+- `requestRefresh()` (debounced) / `refreshNow()` (coalesced) → `onChange` only when the result differs.
+- `fileChanges(path)` → `{ status, changedLines?, oldText? }`: `git diff --no-ext-diff --no-textconv -U0 HEAD` (`parseDiffRanges`) and `git cat-file -p HEAD:<path>` (≤ 2 MB). Used by `SummaryPanel.summarizeUri` for **What changed**.
+- Every call: `execFile` (no shell), `--no-optional-locks --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false`, cwd = workspace root.
+- `onRepoFound(top)` fires once when a read first finds the repo; the panel then watches `GIT_WATCH_GLOB` under it.
 
 ---
 
@@ -239,7 +251,7 @@ Private helpers: `ensureParsed`, `patch`, `trackChild`, `collectDescendants`, `r
 
 ### `fileCache.ts`
 
-**Exports:** `CachedFileParse`, `FileCache` — includes `getIfFresh`, `getAsync`, `setAsync`; backs memory with `FileSystemDiskCache`
+**Exports:** `CachedFileParse`, `FileCache` — includes `getIfFresh`, `getAsync`, `setAsync`; backs memory with any `DiskCache` (the panel passes `SqliteParseStore`; default `NoOpDiskCache`); `clearMemory()` keeps persisted entries
 
 ### `functionCache.ts`
 
@@ -253,9 +265,9 @@ Private helpers: `ensureParsed`, `patch`, `trackChild`, `collectDescendants`, `r
 
 **Exports:** `DiskCache` interface, `NoOpDiskCache` (all methods no-op; useful for tests)
 
-### `fsDiskCache.ts`
+### ~~`fsDiskCache.ts`~~ (removed)
 
-**Exports:** `FileSystemDiskCache` — persists entries as JSON under `~/.codemap/cache` (24h TTL)
+Replaced Dec 2026 by the SQLite symbol index (`src/index/`, see [09](09-database.md)).
 
 ---
 
@@ -283,7 +295,7 @@ Private helpers: `ensureParsed`, `patch`, `trackChild`, `collectDescendants`, `r
 
 ## `src/webview/App.tsx`
 
-**Purpose:** Chrome around the graph — title, Refresh, layout engine hint, progress/error, static-analysis banner. In architecture mode the toolbar also shows node size, edge filter, search, and the node colour legend (`NodeLegend`).
+**Purpose:** Chrome around the graph — title, Refresh, layout engine hint, progress/error, and the **?** help icon (`ShortcutsHelp`, content in `src/webview/shortcutsHelp.ts`; replaced the static-analysis banner). In architecture mode the toolbar also shows node size, edge filter, symbol search (`SymbolSearch`), Clean index, and the node colour legend (`NodeLegend`).
 
 **Exports:** `App`
 
@@ -319,7 +331,40 @@ Private helpers: `ensureParsed`, `patch`, `trackChild`, `collectDescendants`, `r
 
 **Exports:** `ArchitectureGraph`
 
-**Internal flow:** Sync snapshot → RF nodes/edges; full layout on `fullVersion`; incremental layout on `lastPatch`; double-click expand/collapse; Ctrl/Cmd+double-click open.
+**Internal flow:** Sync snapshot → RF nodes/edges; full layout on `fullVersion`; incremental layout on `lastPatch`; single-click expand/collapse for Workspace/Folder/File and double-click for Function/Component/Class; Ctrl/Cmd+click (file) or Ctrl/Cmd+double-click (function) open. Gesture → message mapping is the pure `nodeGestureAction` in `src/webview/nodeGesture.ts`. Import lines are hidden except the ones in `shownImportEdgeIds` (`applyImportVisibility`, `src/webview/importTrace.ts`); right-click on a file / symbol opens the "Trace imports & exports" menu (`onNodeTrace`).
+
+---
+
+## `src/webview/importTrace.ts` + `components/TracePanel.tsx`
+
+**Purpose:** Import trace (docs/14 § 18): list a node's import lines in a right-side panel and show only the checked ones.
+
+**Exports:** `traceRows`, `applyImportVisibility`, `shownImportEdgeIds`, `toggleAllRows`, `selectionState`, `canTrace`; `TracePanel`.
+
+**Internal flow:** `App` keeps `{ nodeId, selected }` → `traceRows(node, snapshot)` → rows keyed by direction + kind + other file → `shownImportEdgeIds` → `ArchitectureGraph`.
+
+---
+
+## Function flow (route tracer "Functions" tab)
+
+**Purpose:** Trace by function (docs/14 § 19): pick any workspace function, see its static call flow — main flow left → right, utilities / library / side calls as collapsible branches below.
+
+- `src/parser/extractSymbols.ts` — `resolveFunctionCallees` also takes `Owner.member` and types member-call receivers; `instanceOwners` (used by the call resolver for imported singletons).
+- `src/routes/CallChainAnalyzer.ts` — `analyzeFunction(entry, ctx, opts)`; `CallChainContext.findCallable` (symbols + `SourceFileInfo.methods`); route and function traces share the bounded BFS `traceFromEntry`. Edges carry the call-site `line`.
+- `src/routes/FunctionFlowService.ts` — host side: `catalog()` (Function/Component symbols from the analysis), `trace(request)` (one cached `CallChainContext`, node lines mapped to definitions).
+- `shared/functionFlow.ts` (pure) — `buildFunctionFlow(trace, { workspaceRoot, expanded, showExternal })` → positioned nodes/edges (external nodes with a `module` always kept); `flowNodeLabel` (`<X>` / `new X`); `isUtilityPath`, `filterFunctionCatalog`, `expandAllIds`.
+- `src/webview/hooks/useFunctionFlow.ts` — request/answer bookkeeping (`functionFlowState.ts`: stale-answer check, back-stack).
+- `src/webview/components/FunctionTracer.tsx` + `FunctionFlowGraph.tsx` — sidebar search list, breadcrumb/Back, toggles, React Flow graph.
+
+## Variable flow (route tracer "Variables" tab)
+
+**Purpose:** Trace a variable (docs/14 § 23): where a state container, module value, class field or query key is created, read, updated and deleted, followed across functions, files, stores and HTTP requests.
+
+- `src/parser/variableAccess.ts` — `FileModel` (parsed file + lazy single-file checker for scope resolution, `symbolAt`, `line`, `snippet`); `extractVariableCandidates` (catalog); syntax helpers: `siteOf`, `isConditional`, `setterCallKind`, `reassignKind`, `spliceKind`, method sets, `httpCallInfo` / `findHttpCallIn`, `dbCallInfo`, `queryKeyOf` / `queryFnKind`.
+- `src/routes/VariableFlowService.ts` — host side: `catalog()` / `catalogAsync({ signal })`, `trace({ key, maxDepth })` (keys outside the list are refused); `importersOf` (barrels, namespaces). A private `TraceRun` holds the queue of tracked bindings, the store adapters (slice, Zustand, context, atom, query key) and the backend linking (sources, routes, DB calls, `req.body`).
+- `shared/variableFlow.ts` (pure) — Zod schemas for the catalog and trace, `buildVariableFlow(trace, { hiddenKinds })`, `summaryKind`, `filterVariableCatalog`, `describeVariableCatalog`, limits.
+- `src/webview/hooks/useVariableFlow.ts` — list + trace requests, stale-answer check, per-key cache.
+- `src/webview/components/VariableTracer.tsx` + `VariableFlowGraph.tsx` — sidebar (search, group chips, Refresh), access-kind toggles, legend, React Flow graph, details panel (click an access to open the line).
 
 ---
 
@@ -374,6 +419,29 @@ Private helpers: `ensureParsed`, `patch`, `trackChild`, `collectDescendants`, `r
 
 ---
 
+## `src/summary/*` + `src/extension/SummaryPanel.ts` (file summaries)
+
+**Purpose:** the **Summarize** command (docs/14 § 20). No model; pure functions except `FileSummaryService`.
+
+| File | Role |
+|------|------|
+| `types.ts` | `FileSummary` → sections → blocks (`text`, `facts`, `list` of items with optional `line`, `badge`, `level`) |
+| `summarize.ts` | `detectSummaryKind(path)`, `summarizeText(path, text, opts)` — dispatch; never throws |
+| `packageJson.ts` | `summarizePackageJson`, `listDependencyNames`, `isSafePackageName`; role table for well-known packages |
+| `markdown.ts` | `summarizeMarkdown`: front matter, ATX/setext headings, fences, overview, key points, commands, stats |
+| `extractive.ts` | `splitSentences`, `topSentences(text, n)` — word-frequency sentence scoring |
+| `code.ts` | `summarizeCode`: `extractDeclarations` + JSDoc first sentence, file header, enum members, imports |
+| `configFiles.ts` | tsconfig (JSONC), JSON, `.env` (names only), Dockerfile, YAML, plain text |
+| `FileSummaryService.ts` | Reads the file through a `FileReader` (2 MB cap, binary check), looks up installed package descriptions under the workspace root |
+| `secrets.ts` | `redactSecrets`, `isSecretKey`, `isSensitiveFileName`, `containsPrivateKey` — masks credentials in everything a summary shows |
+| `render.ts` | `renderSummaryHtml(summary, { cspSource, nonce })` — escaped HTML + CSP, one nonce'd click handler |
+| `panelMessages.ts` | `parseSummaryPanelMessage` — only `{ type: 'reveal', line }` |
+| `src/extension/SummaryPanel.ts` | `registerSummaryCommands`; single reusable panel beside the editor; unsaved text wins; refresh on save; jump to line |
+
+**Used by:** `activate.ts`. **Tests:** `tests/file-summary.test.ts`, `tests/file-summary-qa.test.ts`, `tests/file-summary.integration.test.ts`, `tests/vscode/summary.e2e.ts`.
+
+---
+
 ## Unfinished / reserved stubs
 
 These files exist but are empty or no-op — **not** part of the live path:
@@ -387,7 +455,7 @@ These files exist but are empty or no-op — **not** part of the live path:
 | `src/commands/scanProject.ts` | Empty stub |
 | `src/utils/fs.ts` | Empty stub |
 
-**Note:** `src/cache/diskCache.ts` + `fsDiskCache.ts` are live — `FileCache` uses `FileSystemDiskCache`. `NoOpDiskCache` remains for tests. Other stubs above are reserved for richer scanning / a dedicated scan command.
+**Note:** `src/cache/diskCache.ts` is live — `FileCache` takes a `DiskCache` (`SqliteParseStore` in the panel, `NoOpDiskCache` by default / in tests). Other stubs above are reserved for richer scanning / a dedicated scan command.
 
 ---
 

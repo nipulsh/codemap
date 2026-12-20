@@ -2,6 +2,7 @@ import { isSourceFile } from '../scanner/ignore';
 import type { WorkerPool } from '../parser/workerPool';
 import type { FileCache } from '../cache/fileCache';
 import type { TsConfigInfo } from '../scanner/types';
+import type { FileParseResult } from '../parser/types';
 import { fileMtimeMs, hashContent } from '../utils/hash';
 import { readFileSync } from 'node:fs';
 import { normalizePath, toPosix } from '../utils/path';
@@ -21,6 +22,8 @@ export class BackgroundPrefetch {
     private readonly fileCache: FileCache,
     private readonly getTsconfigs: () => TsConfigInfo[],
     private readonly workspaceRoot: string,
+    /** Called after each file is cached (the explorer records it in the symbol index). */
+    private readonly onParsed?: (path: string, hash: string, mtimeMs: number, result: FileParseResult) => void,
   ) {}
 
   async enqueueFiles(absolutePaths: string[]): Promise<void> {
@@ -97,18 +100,22 @@ export class BackgroundPrefetch {
             continue;
           }
           try {
+            const mtimeMs = fileMtimeMs(path);
             await this.fileCache.setAsync({
               absolutePath: path,
               relativePath: toPosix(relative(this.workspaceRoot, path)),
               contentHash: hash,
-              mtimeMs: fileMtimeMs(path),
+              mtimeMs,
               imports: r.imports,
               exports: r.exports,
               symbols: r.symbols ?? [],
+              declarations: r.declarations,
               dependencyPaths: r.dependencyPaths,
+              bindingUses: r.bindingUses,
               dynamicImportPaths: r.dynamicImportPaths,
               parseError: r.error,
             });
+            this.onParsed?.(path, hash, mtimeMs, r);
           } catch {
             // file may have been deleted
           }
