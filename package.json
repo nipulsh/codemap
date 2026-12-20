@@ -1,6 +1,6 @@
 {
   "name": "codemap-trace",
-  "displayName": "CodeMap Trace",
+  "displayName": "Handler Map",
   "description": "Interactive code architecture visualizer for React, Next.js, and TypeScript",
   "version": "0.1.0",
   "publisher": "nipulsh",
