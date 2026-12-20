@@ -6,7 +6,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
 [![Tests](https://img.shields.io/badge/unit%20tests-257%20passing-brightgreen)](#validation)
 
-> **Explore your codebase like a map** — expand folders, trace Express routes, and overlay live runtime spans inside VS Code.
+> **Explore your codebase like a map** — expand folders, trace HTTP routes, and overlay live runtime spans inside VS Code.
 
 Interactive VS Code extension that visualizes TypeScript and JavaScript workspaces as a progressive architecture explorer — folders, files, symbols, call edges, HTTP routes, and optional runtime traces.
 
@@ -284,7 +284,7 @@ quadrantChart
 |---------|-------------|
 | **Instant startup** | Root folders and files only — no full-workspace parse on open |
 | **Progressive exploration** | Double-click folders → files → symbols → call flow |
-| **Express route intelligence** | AST extraction of `app.get`, routers, mounts, nested prefixes |
+| **Route intelligence (JS/TS)** | AST extraction for Express, Fastify, Koa, Hono, NestJS and Next.js (app and pages router): routers, mounts, plugin / controller prefixes, `app` passed into a function |
 | **Static call tracing** | Multi-hop BFS from route handlers (configurable depth) |
 | **Route trace UI** | Dedicated view with route selector, depth filter, source navigation |
 | **Variable tracing** | Route Trace → Variables: where a state / store / module value / query key is created, read, updated and deleted — through props, imports, dispatches and requests down to the API route and DB call |
@@ -430,7 +430,7 @@ flowchart TD
 | **ExplorerService** | Lazy folder / file / function expansion |
 | **WorkspaceAnalysisService** | Eager full-workspace pipeline |
 | **WorkerPool** | Background TypeScript AST parsing |
-| **RouteAnalyzer** | Express route extraction |
+| **RouteAnalyzer** | Route extraction (`extractRoutes`: Express, Fastify, Koa, Hono, NestJS, Next.js) |
 | **CallChainAnalyzer** | Static multi-hop call tracing |
 | **TraceCollector** | Runtime span ingestion + retention |
 | **TraceOverlay** | Static ↔ runtime correlation for UI |
@@ -455,7 +455,7 @@ For engineer-oriented deep dives, see [`docs/`](docs/README.md).
 | Phase | Focus |
 |-------|-------|
 | **Done** | Lazy explorer, cache, file watcher, call edges |
-| **Done** | Workspace analysis, Express routes, call tracing, route trace UI |
+| **Done** | Workspace analysis, JS/TS routes (Express, Fastify, Koa, Hono, NestJS, Next.js), call tracing, route trace UI |
 | **Done** | Runtime protocol, instrumentation, overlay UI, production hardening |
 | **Done** | Cross-process runtime trace transport (Phase 11) |
 | **Future** | Fastify/Next.js instrumentation, search/filter polish, Marketplace |

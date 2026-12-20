@@ -184,7 +184,7 @@ Establish a measurable production-readiness baseline without adding new user-fac
 - Measured hotspots fixed with evidence:
   - `createCallResolver` / per-analysis AST cache (call-chain analysis)
   - `SourceTextCache` (eliminate redundant disk reads)
-  - `mayContainExpressRoutes` pre-filter (skip handler files that only import express types)
+  - `mayContainExpressRoutes` pre-filter (skip handler files that only import express types); now `mayContainRoutes` for all JS/TS frameworks
   - Map-based lookups in overlay projection, module analysis, and layout helpers
   - `layoutGraph` uses hierarchy edges only; large graphs use incremental tree layout
 - Internal `AnalysisTimings` on `WorkspaceAnalysisResult`
@@ -261,6 +261,9 @@ Living list from the Dec 2026 codebase review. Tick items (`[x]` + commit/PR) wh
 **Priorities:** 1. ~~runtime transport~~ (done, Phase 11) · 2. impact analysis + git-diff overlay · 3. Next.js route support.
 
 ### Finish what exists
+- [x] Route tracer, step 1: JS/TS on the existing TypeScript parser: no `express` file gate, `app`/`router` passed as parameters, Fastify, Koa, Hono, NestJS, Next.js (docs/05 § `extractRoutes.ts`, 21 Dec 2026). Follow-ups: false positives from name-only receivers, chained registrations, cross-file prefixes (docs/14 § Known gaps).
+- [ ] Route tracer in every language/framework, remaining steps: (2) Python FastAPI/Flask/Django; (3) Go net/http, gin, echo, chi; (4) Java/Kotlin Spring; (5) Rust axum/actix/rocket; (6) C++ crow/drogon. Steps 2-6 need a parser per language (`web-tree-sitter` + one WASM grammar each, offline): one language per step with a fixture and tests. Decision pending: adding `web-tree-sitter`.
+- [ ] Publish 0.1.0 to the VS Code Marketplace (and Open VSX): `.vsix` builds and passes e2e; needs the publisher account + a PAT (retired 2027-01-27; CI replacement is Entra ID or GitHub Actions Trusted Publishing; see CONTRIBUTING § Packaging and publishing).
 - [x] Runtime transport: local ingest endpoint in the extension + client-side sink for instrumented apps (Phase 11, branch `feat/runtime-transport`).
 - [ ] Live trace streaming into the overlay.
 - [x] Route tracer: trace by function (main flow → right, utils / side calls ↓) — docs/14 § 19. Node click no longer re-roots (18 Dec 2026).

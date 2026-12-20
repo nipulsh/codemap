@@ -8,13 +8,14 @@ export const HttpMethodSchema = z.enum([
   'DELETE',
   'OPTIONS',
   'HEAD',
+  'ALL',
 ]);
 
 export const RouteDefinitionSchema = z.object({
   id: z.string(),
   method: HttpMethodSchema,
   path: z.string(),
-  framework: z.literal('express'),
+  framework: z.enum(['express', 'fastify', 'koa', 'hono', 'nestjs', 'nextjs']),
   sourceFile: z.string(),
   line: z.number(),
   handlerSymbol: z.string().optional(),

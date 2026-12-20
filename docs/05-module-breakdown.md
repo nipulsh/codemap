@@ -201,6 +201,22 @@ Private helpers: `ensureParsed`, `patch`, `trackChild`, `collectCollapse`, `rewi
 
 ---
 
+## `src/parser/extractRoutes.ts`
+
+**Purpose:** Static HTTP route extraction for one JS/TS file, from the TypeScript AST (no type checker).
+
+**Exports:** `extractRoutes` (everything below), `extractExpressRoutes` (Express only), `ExtractRoutesOptions` (`relativePath` is needed for Next.js file routing).
+
+**Frameworks (`RouteFramework`):** `express`, `fastify`, `koa`, `hono`, `nestjs`, `nextjs`.
+- Express / Fastify / Koa / Hono: a *server* is a variable from `express()` / `Router()` / `Fastify()` / `new Router()` / `new Hono()` (any depth, so `createApp()` factories work), or a function **parameter** that is typed (`Application`, `FastifyInstance`, …), is a Fastify plugin, or is named `app` / `router` / `server` / `api` / `fastify` / `instance`. A parameter or imported receiver needs a path-looking first argument (`'/…'` or `'*'`). One found by name alone (`medium` confidence) must also have a handler-shaped last argument (an inline function, or a function this file defines or imports, `obj.method`, `wrap(fn)`), which keeps HTTP clients out: `api.get('/users', { params })`, `api.post('/login', data)`. A parameter typed as another package's type (`AxiosInstance`, a PixiJS `Application`) is never a server; `api` is not accepted as an imported server name.
+- Prefixes: Express `app.use(prefix, router)` (same file), Koa `new Router({ prefix })`, `router.prefix()`, `app.use(prefix, router.routes())`, Hono `app.route(prefix, sub)` and `.basePath()`, Fastify `register(plugin, { prefix })` (inline or named plugin; nested plugins and plugins reusing a parameter name keep their own prefix). Unresolvable prefixes give `low` confidence and the route is kept.
+- NestJS: `@Controller(path)` + `@Get/@Post/…(path)` → handler `Class.method`.
+- Next.js: `app/**/route.ts` exported `GET`/`POST`/… (`[id]` → `:id`, `[...s]` → `:s*`, `(group)` / `@slot` dropped, `_private` skipped); `pages/api/**` default export → method `ALL`.
+
+`src/routes/RouteAnalyzer.ts` runs it behind the `mayContainRoutes(content, relativePath)` pre-filter; `CallChainAnalyzer.resolveEntryHandler` finds `Class.method` handlers through `findCallable`.
+
+---
+
 ## `src/parser/workerPool.ts`
 
 **Purpose:** Host-side job queue over one worker.

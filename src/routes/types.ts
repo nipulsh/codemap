@@ -5,9 +5,11 @@ export type HttpMethod =
   | 'PATCH'
   | 'DELETE'
   | 'OPTIONS'
-  | 'HEAD';
+  | 'HEAD'
+  /** Registered for every method (`app.all`, Next.js pages/api default export). */
+  | 'ALL';
 
-export type RouteFramework = 'express';
+export type RouteFramework = 'express' | 'fastify' | 'koa' | 'hono' | 'nestjs' | 'nextjs';
 
 export type RouteConfidence = 'high' | 'medium' | 'low';
 

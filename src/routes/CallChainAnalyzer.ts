@@ -185,6 +185,19 @@ function resolveEntryHandler(
     };
   }
 
+  // `UsersController.list` (NestJS): a class method, kept under its qualified name.
+  if (route.handlerSymbol.includes('.')) {
+    const method = ctx.findCallable(routeFilePath, route.handlerSymbol);
+    if (method) {
+      return {
+        filePath: routeFilePath,
+        functionName: method.name,
+        displayName: route.handlerSymbol,
+        line: method.line,
+      };
+    }
+  }
+
   const local = findInFile(routeFilePath, simpleName, route.handlerSymbol);
   if (local) {
     return local;
