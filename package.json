@@ -1,5 +1,5 @@
 {
-  "name": "codemap",
+  "name": "codemap-trace",
   "displayName": "CodeMap Trace",
   "description": "Interactive code architecture visualizer for React, Next.js, and TypeScript",
   "version": "0.1.0",

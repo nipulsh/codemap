@@ -82,14 +82,14 @@ function graphOf(received: Msg[]): { nodes: Map<string, any>; edges: Map<string,
 }
 
 function findIndexDb(): string | undefined {
-  // <user-data>/User/workspaceStorage/<id>/nipulsh.codemap/codemap-index.sqlite
+  // <user-data>/User/workspaceStorage/<id>/nipulsh.codemap-trace/codemap-index.sqlite
   const userData = process.env.CODEMAP_TEST_USER_DATA!;
   const ws = join(userData, 'User', 'workspaceStorage');
   if (!existsSync(ws)) {
     return undefined;
   }
   return readdirSync(ws)
-    .map((d) => join(ws, d, 'nipulsh.codemap', 'codemap-index.sqlite'))
+    .map((d) => join(ws, d, 'nipulsh.codemap-trace', 'codemap-index.sqlite'))
     .filter((p) => existsSync(p))
     .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
 }
