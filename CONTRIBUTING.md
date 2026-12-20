@@ -47,10 +47,10 @@ Press **F5** to open the Extension Development Host, then run **CodeMap: Open Ar
 ## Packaging and publishing
 
 ```powershell
-npx --yes @vscode/vsce package --no-dependencies   # builds codemap-<version>.vsix (runs `npm run compile` first)
-code --install-extension codemap-0.1.0.vsix        # try it in a normal VS Code window
+npx --yes @vscode/vsce package --no-dependencies --out codemap-trace-0.1.0.vsix   # builds the .vsix (runs `npm run compile` first)
+code --install-extension codemap-trace-0.1.0.vsix        # try it in a normal VS Code window
 npx @vscode/vsce login nipulsh                     # once: paste a PAT (Marketplace > Manage scope, "All accessible organizations")
-npx @vscode/vsce publish --packagePath codemap-0.1.0.vsix   # publish the file you built; or: publish patch | minor
+npx @vscode/vsce publish --packagePath codemap-trace-0.1.0.vsix   # publish the file you built; or: publish patch | minor
 ```
 
 Create the publisher first at https://marketplace.visualstudio.com/manage (the ID must match `publisher` in `package.json` and cannot be changed later). You can also upload the `.vsix` by hand on that page.
