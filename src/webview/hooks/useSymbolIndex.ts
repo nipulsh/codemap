@@ -39,6 +39,9 @@ export function useSymbolIndex(): {
       switch (msg.type) {
         case 'index:status':
           setStatus(msg.payload);
+          if (msg.payload.available && !msg.payload.running && shouldQueryIndex(latestQuery.current)) {
+            postToExtension({ type: 'index:search', payload: { query: latestQuery.current } });
+          }
           break;
         case 'index:results':
           // Drop answers to queries the user has already typed past.

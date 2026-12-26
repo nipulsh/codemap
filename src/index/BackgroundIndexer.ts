@@ -130,7 +130,7 @@ export class BackgroundIndexer {
 
   /** Resolves when no pass or queued work is running. */
   async idle(): Promise<void> {
-    while (this.running || this.pending.length > 0) {
+    while (!this.abort.signal.aborted && (this.running || this.pending.length > 0)) {
       await (this.running ?? sleep(5));
     }
   }

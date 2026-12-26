@@ -55,6 +55,14 @@ describe('BackgroundIndexer', () => {
     assert.deepEqual(parsed, [['a']]);
   });
 
+  it('releases cleanup waiting for idle when cancelled with pending files', { timeout: 1500 }, async () => {
+    const { indexer } = harness([], { busy: () => true });
+    indexer.enqueue('pending.ts');
+    const waiting = indexer.idle();
+    indexer.cancel();
+    await waiting;
+  });
+
   it('cancel stops before the next chunk', async () => {
     const { indexer, parsed } = harness(['a', 'b', 'c', 'd']);
     const run = indexer.start();

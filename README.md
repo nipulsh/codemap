@@ -108,7 +108,7 @@ Block colours (also shown as a legend in the toolbar; hover a chip for details):
 | Click folder | List immediate children (click again to collapse) |
 | Click file | List its function / component names and connect it to the files it imports ("no functions or imports" if neither) |
 | Toolbar search | Workspace-wide symbol search (functions, classes, methods, …) from the SQLite index; pick a result to reveal + open it |
-| **Clean index** / `CodeMap: Clean Symbol Index` | Drop old versions and deleted files from the index |
+| **Clean index** / `CodeMap: Clean Symbol Index` | Run cleanup immediately. While the map is open, CodeMap checks indexed files every 30 seconds, reindexes changed declarations and removes deleted files and old symbol versions. Background checks skip files over 512 KiB. |
 | Right-click a file (Explorer, editor, tab or a file node on the graph) → **Summarize** | Summary panel on the right: packages in `package.json`, README overview / outline, functions, classes and enums in code — no AI model |
 | **Flow** (toolbar) | Arrows + moving dashes on import edges, exporting file → importing file; hover an import edge for the imported names |
 | **?** icon (toolbar, right) | Hover or Tab to it: every gesture, search key, toolbar button and command |

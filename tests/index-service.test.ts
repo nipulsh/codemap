@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { IndexService } from '../src/index/IndexService.ts';
@@ -22,6 +23,20 @@ describe('IndexService', () => {
       assert.ok(existsSync(join(dir, 'nested', 'codemap-index.sqlite')));
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps recreated files when cleanup rechecks missing candidates', () => {
+    const index = IndexService.open(undefined);
+    try {
+      const path = join(tmpdir(), 'codemap-missing', 'a.ts');
+      index.record(path, 'old', [d('gone')]);
+      index.record(fileURLToPath(import.meta.url), 'new', [d('kept')]);
+      index.compact(new Set([path, fileURLToPath(import.meta.url)]));
+      assert.equal(index.findInFile(path, 'gone'), undefined);
+      assert.ok(index.findInFile(fileURLToPath(import.meta.url), 'kept'));
+    } finally {
+      index.close();
     }
   });
 

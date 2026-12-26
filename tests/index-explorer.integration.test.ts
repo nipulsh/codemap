@@ -100,6 +100,40 @@ describe('symbol index wired into the explorer', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it('automatically reconciles missing files, functions, objects and methods every 30 seconds', async t => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    await explorer.bootstrap(root);
+    await explorer.startIndexing();
+    const file = p('src', 'deep', 'nested', 'far.ts');
+    const removed = p('src', 'auth.ts');
+    assert.ok(index.findInFile(file, 'api'));
+    assert.ok(index.findInFile(file, 'api.ping'));
+    const before = calls.parseFiles;
+    unlinkSync(removed);
+    write('src/deep/nested/far.ts', 'export const newer = { pong() {} };');
+    t.mock.timers.tick(29_999);
+    assert.ok(index.findInFile(file, 'farAway'));
+    t.mock.timers.tick(1);
+    await waitFor(() => !!index.findInFile(file, 'newer.pong') && !index.getFile(removed));
+    assert.equal(index.findInFile(removed, 'login'), undefined);
+    for (const name of ['farAway', 'api', 'api.ping']) {
+      assert.equal(index.findInFile(file, name), undefined);
+    }
+    assert.equal(index.stats().deleted, 0);
+    assert.equal(calls.parseFiles, before + 1);
+    write('src/deep/nested/far.ts', 'export const last = 1;');
+    t.mock.timers.tick(30_000);
+    await waitFor(() => !!index.findInFile(file, 'last') && index.stats().deleted === 0);
+    const completed = emitted.filter(m => m.indexStatus && !m.indexStatus.running).length;
+    const parses = calls.parseFiles;
+    t.mock.timers.tick(30_000);
+    await waitFor(() => emitted.filter(m => m.indexStatus && !m.indexStatus.running).length > completed);
+    assert.equal(calls.parseFiles, parses);
+    await explorer.dispose();
+    t.mock.timers.tick(30_000);
+    assert.equal(index.findInFile(file, 'newer'), undefined);
+  });
+
   it('expanding a file indexes every declaration, even ones the graph hides', async () => {
     await explorer.expandFolder(p('src'));
     await explorer.expandFile(p('src', 'auth.ts'));

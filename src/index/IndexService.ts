@@ -1,3 +1,4 @@
+import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DiskCache } from '../cache/diskCache';
 import type { Declaration } from '../parser/extractDeclarations';
@@ -125,6 +126,24 @@ export class IndexService {
         })
         .map((f) => f.path);
       return { ...base, changedFiles };
+    });
+  }
+
+  indexedFiles(): ReturnType<SymbolIndex['indexedFiles']> {
+    return this.run([], i => i.indexedFiles());
+  }
+
+  /** Recheck only missing candidates in case an editor replaced a file mid-scan. */
+  compact(missing: ReadonlySet<string>): void {
+    this.run(undefined, i => {
+      i.clean(path => {
+        if (!missing.has(path)) { return true; }
+        try {
+          return !!lstatSync(path, { throwIfNoEntry: false });
+        } catch {
+          return true;
+        }
+      });
     });
   }
 

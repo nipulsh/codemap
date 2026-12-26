@@ -41,6 +41,7 @@ import {
 import { BackgroundPrefetch } from './prefetch';
 import type { CalleeRef, ExportSpec, FileParseResult, ImportSpec, SymbolInfo } from '../parser/types';
 import type { IndexService } from '../index/IndexService';
+import { startAutoClean, type AutoIndexClean } from '../index/AutoIndexClean';
 import { BackgroundIndexer, listSourceFiles } from '../index/BackgroundIndexer';
 import { SymbolResolver, type ModuleInfo } from '../index/SymbolResolver';
 import type { SymbolRecord } from '../index/SymbolIndex';
@@ -143,6 +144,7 @@ export class ExplorerService {
   private readonly index: IndexService | undefined;
   private readonly resolver: SymbolResolver;
   private indexer: BackgroundIndexer | undefined;
+  private autoClean?: AutoIndexClean;
   private readonly exclusive: <T>(fn: () => Promise<T>) => Promise<T>;
   private readonly userParseTimeoutMs: number;
   /** Node id → ticket of a user expand still waiting for its parse. */
@@ -222,7 +224,10 @@ export class ExplorerService {
       this.workspaceRoot,
       (path, hash, mtimeMs, result) => this.index?.record(path, hash, result.declarations, mtimeMs),
     );
-    this.indexer = this.index?.available ? this.createIndexer() : undefined;
+    if (this.index?.available) {
+      this.indexer = this.createIndexer();
+      this.autoClean = startAutoClean(this.workspaceRoot, this.index, this.indexer, () => this.emitIndexStatus());
+    }
 
     this.emit({
       progress: { message: 'Loading workspace…', percent: 10 },
@@ -1529,6 +1534,8 @@ export class ExplorerService {
     this.tsconfigs = [];
     this.prefetch?.cancel();
     this.prefetch = undefined;
+    this.autoClean?.dispose();
+    this.autoClean = undefined;
     this.indexer?.cancel();
     this.indexer = undefined;
   }
