@@ -5,10 +5,10 @@
 **CodeMap** is a Visual Studio Code extension that turns a TypeScript/JavaScript workspace into an interactive **architecture graph**. Instead of dumping every file into one giant diagram on open, it behaves like a progressive explorer:
 
 1. Open the panel → see the workspace root and its immediate children.
-2. Double-click a folder → reveal that folder’s children.
-3. Double-click a file → parse the AST and show symbols plus import edges.
+2. Click a folder → reveal that folder’s children.
+3. Click a file → show its function and component names (syntax-only parse; import edges only with `fileDetail: 'full'`).
 4. Double-click a function → resolve direct callees as call edges.
-5. Ctrl/Cmd+double-click → open the file in the editor at the right line.
+5. Ctrl/Cmd+click a file (Ctrl/Cmd+double-click a function) → open it in the editor at the right line.
 
 The product goal is **fast first paint** and **on-demand depth**, so large monorepos remain usable.
 
@@ -23,11 +23,11 @@ The product goal is **fast first paint** and **on-demand depth**, so large monor
 | Function expand | Resolve callees → `calls` edges (file stub if target not expanded) |
 | Call rewiring | Expanding a target file upgrades stub call edges to symbol nodes |
 | Background prefetch | After folder expand, low-priority parse into `FileCache` only |
-| Disk cache | `FileSystemDiskCache` persists parse results under `~/.codemap/cache` |
+| Symbol index | SQLite (`node:sqlite`) in workspace storage: versioned symbols, parse cache, callee cache, workspace search — see [09](09-database.md) |
 | File system watcher | Invalidates and re-expands changed paths |
 | Layout | ELK layered layout with Dagre fallback; incremental placement for patches |
 
-**Limits:** static analysis only. Dynamic dispatch, reflection, and runtime-only calls are not shown (UI banner).
+**Limits:** static analysis only. Dynamic dispatch, reflection, and runtime-only calls are not shown (noted in the toolbar **?** help).
 
 ## Overall architecture
 
@@ -136,7 +136,7 @@ sequenceDiagram
   Explorer->>Panel: emit graph:full
   Panel->>Webview: graph:full
   Webview->>Webview: layoutGraph + React Flow
-  User->>Webview: double-click folder
+  User->>Webview: click folder
   Webview->>Panel: folder:expand
   Panel->>Explorer: expandFolder
   Explorer->>Panel: emit graph:patch
@@ -146,7 +146,7 @@ sequenceDiagram
 1. User runs **CodeMap: Open Architecture** (or Refresh).
 2. `activate` creates/reveals `ArchitecturePanel`.
 3. Panel constructs `MessageBus`, `WorkerPool`, `ExplorerService`, loads webview HTML, starts a `**/*` watcher.
-4. Command calls `bootstrap()`; webview also sends `ready` which may call `bootstrap()` again (guarded by `busy`).
+4. Command calls `bootstrap()`; webview also sends `ready`, which bootstraps only if no graph is built yet (guarded by `busy`); otherwise it re-sends the current graph.
 5. Explorer lists the workspace root only → posts `graph:full`.
 6. Webview lays out and renders.
 7. Further interaction is patch-driven.
@@ -164,7 +164,7 @@ Do not assume the live panel calls `scanWorkspace` or `generateGraph` — it doe
 
 - No SQL/NoSQL database (disk JSON cache only — see [09-database.md](09-database.md))
 - No search/filter UI (schemas exist; handlers are no-ops)
-- No multi-worker pool (single worker + priority queue)
+- Worker pool: one task per worker; user work jumps ahead of background prefetch, but can still wait for a prefetch task already running
 - No saved graph / expansion session restore (only parse results persist)
 
 See [09-database.md](09-database.md), [CACHE_IMPROVEMENTS_SUMMARY.md](CACHE_IMPROVEMENTS_SUMMARY.md), and [14-design-decisions.md](14-design-decisions.md).

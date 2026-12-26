@@ -12,6 +12,7 @@ const IGNORED_DIR_NAMES = new Set([
   '.vercel',
   '.cache',
   'storybook-static',
+  '.vscode-test',
 ]);
 
 const TEST_FILE_RE =
@@ -32,6 +33,11 @@ export function shouldIgnoreFile(relativePath: string): boolean {
     return true;
   }
   return false;
+}
+
+/** Generated declarations / codegen output (`.d.ts`, `.gen.ts`, `.generated.ts`). */
+export function isGeneratedFile(relativePath: string): boolean {
+  return GENERATED_FILE_RE.test(relativePath);
 }
 
 export function isSourceFile(fileName: string): boolean {

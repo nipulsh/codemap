@@ -47,30 +47,32 @@ Resource limit: `maxOldGenerationSizeMb` defaults to **1536**.
 ## Thread communication
 
 - **Protocol:** request/response with correlating string `id` (see [07-api-flow.md](07-api-flow.md)).
-- **Inbound types:** `parseFiles`, `parseFile`, `resolveCalls`.
-- **Outbound types:** `parseResult`, `resolveCallsResult`, `error`.
+- **Inbound types:** `parseFiles`, `parseFile`, `parseSymbols`, `resolveCalls`.
+- **Outbound types:** `ready` (once, after module load), `parseResult`, `parseSymbolsResult`, `resolveCallsResult`, `error`.
+- `parseSymbols` is a syntax-only parse (`src/parser/parseSymbolsOnly.ts`): no tsconfig load, no module resolution. The explorer no longer uses it for file expand (decision 13, revised), since file expand needs import edges.
+- Every parse (`parseFile`, `parseFiles`, `parseSymbols`) also returns `declarations` (`src/parser/extractDeclarations.ts`) for the SQLite symbol index; the graph keeps using `symbols`.
 - **Serialization:** structured clone via `postMessage` (plain JSON-like objects).
 
 The worker script asserts `parentPort` exists; it is not meant to run as a main thread entry.
 
 ---
 
-## Pool behavior (single worker + priority queue)
+## Pool behavior (multi-worker, one task per worker)
 
-Despite the name “pool,” there is **one** worker. Concurrency = 1.
+`WorkerPool` allows up to `max(1, floor(cores × 0.8))` workers but **starts one**. Another starts only while tasks are waiting and no worker is still booting; a worker counts as booted when it posts `{ type: 'ready' }` (sent after TypeScript is loaded) or any reply. An idle pool stays at one worker. Each worker runs **at most one task at a time**; everything else waits in the pool's two queues.
 
-| Priority | Who uses it | Queue behavior |
-|----------|-------------|----------------|
-| `high` (default) | User `parseFile` / `resolveCalls` | Inserted before the first `low` item |
-| `low` | `BackgroundPrefetch.parseFiles` | Appended at end |
+**Start watchdog + events:** each worker must load within `startTimeoutMs` (default 20 s). If not, the pool emits `startTimeout`, rejects that worker's tasks with "Parser worker did not start within 20 s…", terminates and replaces it. The timer lives on the extension host thread, so when it fires it first yields one turn (`setImmediate`) to let a queued `ready` be delivered: Node runs due timers before worker messages, and a host thread busy past the deadline used to kill healthy workers (19 Dec 2026). `onEvent` reports `spawn`, `ready` (boot ms), `grow`, `task`, `done` (ms, ok/error), `startTimeout`, `exit`; listener errors are swallowed (`tests/worker-pool-diagnostics.test.ts`).
 
-`pump()`:
+**Why staggered (Dec 2026):** starting all 9 workers at once made them load TypeScript in parallel; the first parse took ~11.4 s instead of ~0.76 s with a single worker (`tests/worker-pool-startup.test.ts`).
 
-1. If busy or queue empty → return.
-2. Dequeue one item.
-3. `ensureWorker()`, set `busy`, store pending by id, `postMessage`.
+| Priority | Who uses it | Queue |
+|----------|-------------|-------|
+| `high` | User `parseFile` / `parseSymbols` / `resolveCalls` (and `parseFiles` by default) | `highPriorityQueue`, always drained first |
+| `low` | `BackgroundPrefetch.parseFiles` | `lowPriorityQueue` |
 
-When a response arrives → resolve/reject → `busy = false` → `pump()` again.
+`processQueue()` hands the next task (high first) to an **idle** worker and stops when none is idle. When a response arrives the worker is idle again and `processQueue()` runs.
+
+**Why one task per worker (fixed Dec 2026):** workers parse synchronously. The old dispatcher posted every task to the "least busy" worker even when all were busy, so background prefetch piled up in the workers' own message ports and a user click queued *behind* it: the priority queues never held anything (`stats().queuedLow` was always 0). A user task can now wait at most for the task already running on a worker (`tests/worker-pool-priority.test.ts`).
 
 ---
 

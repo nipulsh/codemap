@@ -2,7 +2,7 @@ import { readdirSync, realpathSync, existsSync, statSync } from 'node:fs';
 import { join, basename, relative } from 'node:path';
 import { contentHash, fileMtimeMs } from '../utils/hash';
 import { toPosix, normalizePath } from '../utils/path';
-import { isSourceFile, shouldIgnoreDirectory, shouldIgnoreFile } from './ignore';
+import { isGeneratedFile, isSourceFile, shouldIgnoreDirectory } from './ignore';
 import type { ScannedFile, TsConfigInfo } from './types';
 
 export interface ListedFolder {
@@ -85,7 +85,9 @@ export function listDirectory(
     // Show non-source files at root/folders (package.json, README) as File nodes,
     // but only parse source files later.
     if (isSourceFile(entry.name)) {
-      if (shouldIgnoreFile(rel)) {
+      // Test files are listed: they are real files in the folder (and new ones
+      // must show up live). Only generated declarations stay hidden.
+      if (isGeneratedFile(rel)) {
         continue;
       }
       const real = safeRealpath(fullPath);

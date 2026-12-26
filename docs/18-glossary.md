@@ -25,7 +25,9 @@ When file A re-exports from file B, dependency resolution may “hop” one leve
 - **FolderCache** — in-memory directory listings
 - **FileCache** — parse results keyed by path + content hash; backed by disk
 - **FunctionCache** — callee lists keyed by symbol node id
-- **FileSystemDiskCache** — JSON files under `~/.codemap/cache` (24h TTL)
+- **Symbol index** — SQLite database in VS Code workspace storage: versioned declaration records (`active` / `stale` / `deleted`), parse cache, callee cache
+- **Active / stale / deleted record** — current definition / an older version of a changed definition / a definition no longer in its file; only active records are searched or resolved
+- **Clean** — removes stale + deleted records and records of files that no longer exist
 
 Not a SQL database. See [09-database.md](09-database.md) and [CACHE_IMPROVEMENTS_SUMMARY.md](CACHE_IMPROVEMENTS_SUMMARY.md).
 
@@ -117,6 +119,18 @@ TypeScript config location (`configPath`) and directory (`baseDir`) used for mod
 ### Webview
 
 Isolated HTML/JS page hosted inside VS Code. CodeMap’s React app runs here and talks to the host only through messages.
+
+### Trace ingest server
+
+Loopback-only HTTP server in the extension host (`TraceIngestServer`) that receives runtime events from an instrumented app in another process. Token-protected. See Phase 11 in `plan.md`.
+
+### Trace sink / HttpTraceSink
+
+Anything with `ingest(event)` that instrumentation writes to. `HttpTraceSink` batches events and POSTs them to the ingest server; `TraceCollector` is the in-process sink.
+
+### Endpoint file
+
+`~/.codemap/runtime/endpoint.json` — URL + token written while the trace server runs, so apps connect without config. Contains a secret.
 
 ### Worker / Worker Pool
 

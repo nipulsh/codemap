@@ -45,3 +45,31 @@ export function summariesForRoute(
     summaries.filter((s) => s.routeId === routeId),
   );
 }
+
+function routeKey(method: string, path: string): string {
+  return `${method.toUpperCase()}:${path.replace(/\/+$/, '') || '/'}`;
+}
+
+/**
+ * Fill missing `routeId`s by matching each trace's HTTP method + Express route
+ * template against static routes. Lets apps in another process stay unaware
+ * of CodeMap route IDs. Existing routeIds are kept; input is not mutated.
+ */
+export function resolveRuntimeTraceRouteIds(
+  summaries: RuntimeTraceSummaryWire[],
+  routes: Array<{ id: string; method: string; path: string }>,
+): RuntimeTraceSummaryWire[] {
+  const index = new Map<string, string>();
+  for (const route of routes) {
+    index.set(routeKey(route.method, route.path), route.id);
+  }
+  return summaries.map((summary) => {
+    const method = summary.attributes?.httpMethod;
+    const pattern = summary.attributes?.routePattern;
+    if (summary.routeId || !method || !pattern) {
+      return summary;
+    }
+    const routeId = index.get(routeKey(method, pattern));
+    return routeId ? { ...summary, routeId } : summary;
+  });
+}

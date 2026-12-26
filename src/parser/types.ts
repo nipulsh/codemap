@@ -1,3 +1,6 @@
+import type { Declaration } from './extractDeclarations';
+import type { BindingUse } from './bindingUses';
+
 export interface ImportSpec {
   /** Resolved absolute path of the imported module (if resolvable) */
   resolvedPath?: string;
@@ -6,6 +9,8 @@ export interface ImportSpec {
   kind: 'static' | 'dynamic';
   isTypeOnly: boolean;
   names: string[];
+  /** Local name → name in the imported module (`import { a as b }` → b → a; default → 'default'; namespace → '*'). */
+  bindings?: Array<{ local: string; imported: string; typeOnly?: boolean }>;
 }
 
 export interface ExportSpec {
@@ -15,6 +20,14 @@ export interface ExportSpec {
   fromPath?: string;
   fromSpecifier?: string;
   isTypeOnly: boolean;
+  /** Local exports: the declaration's name in this file (`export { a as b }` → `a`). */
+  localName?: string;
+  /** Re-exports: the name in `fromPath` (`export { x as y } from` → `x`). */
+  sourceName?: string;
+  /** `export * as ns from '…'`. */
+  namespace?: boolean;
+  /** This is the module's default export. */
+  isDefault?: boolean;
 }
 
 export type SymbolKind =
@@ -39,11 +52,17 @@ export interface CalleeRef {
   name: string;
   /** Absolute path if resolved via import binding */
   targetFile?: string;
+  /** Name as exported by `targetFile` ('default' for default imports). */
+  importedName?: string;
   /** True when callee is a top-level symbol in the same file */
   local: boolean;
   /** Call expression uses await / returns Promise-ish (heuristic) */
   async?: boolean;
   line?: number;
+  /** How it is used when not a plain call: rendered as `<Name />`, or `new Name()`. */
+  via?: 'jsx' | 'new';
+  /** Module specifier the name was imported from (`'react'`, `'./Banner'`). */
+  module?: string;
 }
 
 export interface FileParseResult {
@@ -55,6 +74,10 @@ export interface FileParseResult {
   dependencyPaths: string[];
   /** Dynamic import resolved paths */
   dynamicImportPaths: string[];
+  /** Everything declared in the file, for the symbol index. */
+  declarations?: Declaration[];
+  /** Which symbols use each imported binding (function-first import edges). */
+  bindingUses?: BindingUse[];
   error?: string;
 }
 
@@ -106,6 +129,28 @@ export interface ResolveCallsRequest {
   }>;
 }
 
+export interface ParseSymbolsRequest {
+  type: 'parseSymbols';
+  id: string;
+  file: {
+    absolutePath: string;
+    content?: string;
+  };
+}
+
+export interface ParseSymbolsResult {
+  filePath: string;
+  symbols: SymbolInfo[];
+  declarations?: Declaration[];
+  error?: string;
+}
+
+export interface ParseSymbolsResponse {
+  type: 'parseSymbolsResult';
+  id: string;
+  result: ParseSymbolsResult;
+}
+
 export interface ParseResponse {
   type: 'parseResult';
   id: string;
@@ -127,8 +172,16 @@ export interface ParseErrorResponse {
 export type WorkerInbound =
   | ParseRequest
   | ParseFileRequest
+  | ParseSymbolsRequest
   | ResolveCallsRequest;
+/** Posted once by a worker after its modules (TypeScript) are loaded. */
+export interface WorkerReadyMessage {
+  type: 'ready';
+}
+
 export type WorkerOutbound =
+  | WorkerReadyMessage
   | ParseResponse
+  | ParseSymbolsResponse
   | ResolveCallsResponse
   | ParseErrorResponse;

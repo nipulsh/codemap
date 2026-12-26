@@ -12,7 +12,7 @@ Thanks for contributing. This guide covers the shortest path from clone to a use
 
 ## Prerequisites
 
-- Node.js 18+
+- Node.js 24
 - npm
 - Visual Studio Code 1.85+ (recommended for F5 debugging)
 
@@ -42,7 +42,22 @@ Press **F5** to open the Extension Development Host, then run **CodeMap: Open Ar
 | `npm run typecheck` | `tsc` for extension + webview |
 | `npm run test:unit` | Unit / fixture tests |
 | `npm run lint` | ESLint |
-| `npm test` | VS Code integration test runner |
+| `npm run test:vscode` | End-to-end tests in a real VS Code |
+
+## Packaging and publishing
+
+```powershell
+npx --yes @vscode/vsce package --no-dependencies --out codemap-trace-0.1.0.vsix   # builds the .vsix (runs `npm run compile` first)
+code --install-extension codemap-trace-0.1.0.vsix        # try it in a normal VS Code window
+npx @vscode/vsce login nipulsh                     # once: paste a PAT (Marketplace > Manage scope, "All accessible organizations")
+npx @vscode/vsce publish --packagePath codemap-trace-0.1.0.vsix   # publish the file you built; or: publish patch | minor
+```
+
+Create the publisher first at https://marketplace.visualstudio.com/manage (the ID must match `publisher` in `package.json` and cannot be changed later). You can also upload the `.vsix` by hand on that page.
+
+Authentication: the [VS Code publishing docs](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) mark PATs "Not Recommended" and retire global Azure DevOps PATs on **2027-01-27**. A PAT is the only documented local route until then. The replacements are documented for CI only: `vsce publish --azure-credential` from Azure Pipelines (Entra ID workload identity), or `vsce publish --oidc` from GitHub Actions (Marketplace Trusted Publishing policy, vsce 4.x, Node 22; no stored secret). Nothing here is verified end to end yet.
+
+The extension is two esbuild bundles plus the webview, so `node_modules` is not shipped; what goes into the package is decided by `.vscodeignore` and the `icon` in `package.json` (`resources/icon.png`, 128x128). After changing either, run `vsce package` and check the file list it prints (13 files, about 4.4 MB at 0.1.0). README images are relative paths: vsce rewrites them to GitHub URLs, so they must be pushed. Never publish with a token that was pasted into a chat or a file.
 
 ## Project layout (short)
 
@@ -68,7 +83,7 @@ Start with [docs/README.md](docs/README.md) if you are new to the codebase. Trea
 
 ## Pull requests
 
-1. Run `npm run typecheck`, `npm run lint`, and `npm run test:unit` locally
+1. Run `npm test` locally for build, lint, type checks and both test suites
 2. Update docs when behavior or architecture changes
 3. Describe **why** in the PR body; link related issues
 4. Keep PRs focused — one concern per PR when practical

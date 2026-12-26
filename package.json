@@ -1,6 +1,6 @@
 {
-  "name": "codemap",
-  "displayName": "CodeMap",
+  "name": "codemap-trace",
+  "displayName": "Handler Map",
   "description": "Interactive code architecture visualizer for React, Next.js, and TypeScript",
   "version": "0.1.0",
   "publisher": "nipulsh",
@@ -14,13 +14,31 @@
   },
   "license": "MIT",
   "engines": {
-    "vscode": "^1.85.0"
+    "vscode": "^1.101.0"
   },
+  "icon": "resources/icon.png",
+  "galleryBanner": {
+    "color": "#1b1d2b",
+    "theme": "dark"
+  },
+  "keywords": [
+    "architecture",
+    "dependency graph",
+    "call graph",
+    "react",
+    "nextjs",
+    "typescript",
+    "express",
+    "route trace",
+    "visualization"
+  ],
   "categories": [
     "Other",
     "Visualization"
   ],
-  "activationEvents": [],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
@@ -47,8 +65,50 @@
       {
         "command": "codemap.openRouteTrace",
         "title": "CodeMap: Open Route Trace"
+      },
+      {
+        "command": "codemap.startRuntimeTraceServer",
+        "title": "CodeMap: Start Runtime Trace Server"
+      },
+      {
+        "command": "codemap.stopRuntimeTraceServer",
+        "title": "CodeMap: Stop Runtime Trace Server"
+      },
+      {
+        "command": "codemap.copyRuntimeTraceEnv",
+        "title": "CodeMap: Copy Runtime Trace Env Vars"
+      },
+      {
+        "command": "codemap.cleanSymbolIndex",
+        "title": "CodeMap: Clean Symbol Index"
+      },
+      {
+        "command": "codemap.summarizeFile",
+        "title": "Summarize",
+        "category": "CodeMap"
       }
     ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "codemap.summarizeFile",
+          "when": "!explorerResourceIsFolder",
+          "group": "7_codemap@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "codemap.summarizeFile",
+          "group": "7_codemap@1"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "codemap.summarizeFile",
+          "group": "7_codemap@1"
+        }
+      ]
+    },
     "configuration": {
       "title": "CodeMap",
       "properties": {
@@ -71,6 +131,18 @@
           "type": "boolean",
           "default": true,
           "description": "Generate condensed agent-optimized context output."
+        },
+        "codemap.runtime.server.autoStart": {
+          "type": "boolean",
+          "default": false,
+          "description": "Start the loopback runtime trace server when VS Code starts, so instrumented apps can send traces to the Runtime Overlay."
+        },
+        "codemap.runtime.server.port": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Port for the runtime trace server (127.0.0.1 only). 0 picks a free port; apps find it through the endpoint file."
         }
       }
     }
@@ -82,8 +154,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.webview.json --noEmit",
     "pretest": "npm run compile && npm run lint",
     "lint": "eslint src shared tests",
-    "test": "vscode-test",
-    "test:unit": "tsx --test tests/**/*.test.ts",
+    "test": "npm run typecheck && npm run test:unit && npm run test:vscode",
+    "test:unit": "node --import tsx --test --test-concurrency=4 tests/*.test.ts tests/*.test.mjs",
+    "test:vscode": "node tests/vscode/run.mjs",
     "benchmark": "tsx --expose-gc tests/performance/run-all.ts",
     "benchmark:workspace": "tsx --expose-gc tests/performance/run-all.ts workspace-analysis lazy-vs-eager document-size",
     "benchmark:static": "tsx --expose-gc tests/performance/run-all.ts route-analysis call-chain graph-projection",

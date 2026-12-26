@@ -5,9 +5,11 @@ export type HttpMethod =
   | 'PATCH'
   | 'DELETE'
   | 'OPTIONS'
-  | 'HEAD';
+  | 'HEAD'
+  /** Registered for every method (`app.all`, Next.js pages/api default export). */
+  | 'ALL';
 
-export type RouteFramework = 'express';
+export type RouteFramework = 'express' | 'fastify' | 'koa' | 'hono' | 'nestjs' | 'nextjs';
 
 export type RouteConfidence = 'high' | 'medium' | 'low';
 
@@ -61,6 +63,10 @@ export interface TraceCallNode {
   resolution: TraceNodeResolution;
   /** Present when this node closes a cycle back to an ancestor */
   cycleTargetId?: string;
+  /** Used as `<Name />` (jsx) or `new Name()` (new) rather than called. */
+  via?: 'jsx' | 'new';
+  /** Package / module an unresolved (external) import comes from. */
+  module?: string;
 }
 
 export interface TraceCallEdge {
@@ -70,6 +76,8 @@ export interface TraceCallEdge {
   resolved: boolean;
   /** True when edge closes a cycle to an already-visited node */
   isCycle?: boolean;
+  /** Call-site line in the caller (first call when the caller calls it twice). */
+  line?: number;
 }
 
 export interface TraceUnresolvedCall {
@@ -92,6 +100,32 @@ export interface StaticRouteTrace {
   limitations: string[];
 }
 
+/** Where a function trace starts: any function in the analyzed workspace. */
+export interface FunctionTraceEntry {
+  filePath: string;
+  functionName: string;
+}
+
+/**
+ * Static call-chain trace from an arbitrary function (the route tracer's
+ * "by function" mode). Same node/edge model as StaticRouteTrace.
+ */
+export interface StaticFunctionTrace {
+  /** `${normalizedFilePath}#${functionName}` */
+  key: string;
+  functionName: string;
+  filePath: string;
+  entry?: TraceCallNode;
+  nodes: TraceCallNode[];
+  edges: TraceCallEdge[];
+  maxDepth: number;
+  truncated: boolean;
+  unresolved: TraceUnresolvedCall[];
+  limitations: string[];
+  /** Set when the trace could not start (unknown file or function). */
+  error?: string;
+}
+
 export interface CallChainOptions {
   maxDepth?: number;
   /** Cooperative cancellation, checked before each route. */
@@ -99,6 +133,9 @@ export interface CallChainOptions {
 }
 
 export const DEFAULT_CALL_CHAIN_MAX_DEPTH = 8;
+
+/** Upper bound for a user-requested function trace depth. */
+export const MAX_FUNCTION_TRACE_DEPTH = 20;
 
 export const STATIC_TRACE_LIMITATIONS = [
   'StaticRouteTrace represents statically inferred call relationships, not confirmed runtime execution order.',

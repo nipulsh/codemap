@@ -29,9 +29,21 @@ export interface SourceFileInfo {
   imports: ImportSpec[];
   exports: ExportSpec[];
   symbols: SymbolInfo[];
+  /**
+   * Class / object members by qualified name (`AuthService.login`), for call
+   * tracing. Not graph symbols: the graph never shows methods.
+   */
+  methods?: MethodInfo[];
   dependencyPaths: string[];
   dynamicImportPaths: string[];
   parseError?: string;
+}
+
+export interface MethodInfo {
+  /** Qualified name: `Owner.member` (`constructor` for constructors). */
+  name: string;
+  /** 1-based definition line. */
+  line: number;
 }
 
 export interface ModuleInfo {

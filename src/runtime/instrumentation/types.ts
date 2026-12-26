@@ -1,5 +1,4 @@
-import type { TraceCollector } from '../TraceCollector';
-import type { TraceRequestAttributes } from '../types';
+import type { RuntimeTraceEvent, TraceRequestAttributes } from '../types';
 /** Resolves a static CodeMap route ID from safe HTTP routing metadata. */
 export interface RouteResolutionContext {
   method: string;
@@ -12,7 +11,11 @@ export type RouteResolver = (
 ) => string | undefined;
 
 export interface ExpressInstrumentationOptions {
-  collector: TraceCollector;
+  /**
+   * Where events go: an in-process TraceCollector, or a sink that forwards
+   * them to the CodeMap extension (see createCodeMapTraceSink).
+   */
+  collector: RuntimeEventSink;
   routeResolver?: RouteResolver;
   /** When true, attach safe HTTP metadata (method, route pattern, status code). */
   includeRequestMetadata?: boolean;
@@ -29,8 +32,13 @@ export interface SpanMetadata {
   line?: number;
 }
 
+/**
+ * Anything that accepts runtime events. TraceCollector returns a
+ * CollectorResult; transport sinks return nothing. Callers must not rely on
+ * the return value.
+ */
 export interface RuntimeEventSink {
-  ingest: TraceCollector['ingest'];
+  ingest(event: RuntimeTraceEvent): unknown;
 }
 
 export type { TraceRequestAttributes } from '../types';

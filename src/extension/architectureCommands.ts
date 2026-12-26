@@ -1,26 +1,19 @@
 import * as vscode from 'vscode';
-import { join } from 'node:path';
+import { documentPath, saveArchitecture } from '../documentation/output';
+import { selectRoot } from './selectRoot';
 import { WorkspaceAnalysisService } from '../analysis/WorkspaceAnalysisService';
 import type { WorkspaceAnalysisResult } from '../analysis/types';
 import { analyzeArchitecture } from '../documentation/ArchitectureAnalyzer';
 import { buildArchitectureDocument } from '../documentation/ArchitectureDocumentBuilder';
 import { isAnalysisCancelledError } from '../utils/cancellation';
 
-function getWorkspaceRoot(): string | undefined {
-  const folders = vscode.workspace.workspaceFolders;
-  if (!folders || folders.length === 0) {
-    return undefined;
-  }
-  return folders[0].uri.fsPath;
-}
-
-function getConfig(): {
+function getConfig(workspaceRoot: string): {
   architectureFile: string;
   includeFunctionDetails: boolean;
   includeDependencyGraph: boolean;
   agentOptimized: boolean;
 } {
-  const config = vscode.workspace.getConfiguration('codemap');
+  const config = vscode.workspace.getConfiguration('codemap', vscode.Uri.file(workspaceRoot));
   return {
     architectureFile:
       config.get<string>('architectureFile') ?? 'PROJECT_ARCHITECTURE.md',
@@ -82,35 +75,38 @@ function reportFailure(prefix: string, err: unknown): void {
 
 async function runAnalysis(
   workspaceRoot: string,
-): Promise<{ markdown: string; outputPath: string }> {
-  const cfg = getConfig();
-  const result = await analyzeWithProgress(
-    workspaceRoot,
-    'CodeMap: Analyzing workspace…',
-  );
+  update: boolean,
+): Promise<string> {
+  const cfg = getConfig(workspaceRoot);
+  const outputPath = documentPath(workspaceRoot, cfg.architectureFile);
+  await saveArchitecture(workspaceRoot, cfg.architectureFile, async () => {
+    const result = await analyzeWithProgress(
+      workspaceRoot,
+      'CodeMap: Analyzing workspace…',
+    );
 
-  if (result.files.length === 0) {
-    throw new Error('No analyzable source files found in the workspace.');
-  }
+    if (result.files.length === 0) {
+      throw new Error('No analyzable source files found in the workspace.');
+    }
 
-  const architecture = analyzeArchitecture(result);
-  const doc = buildArchitectureDocument(architecture, {
-    includeFunctionDetails: cfg.includeFunctionDetails,
-    includeDependencyGraph: cfg.includeDependencyGraph,
-    agentOptimized: cfg.agentOptimized,
-  });
+    const architecture = analyzeArchitecture(result);
+    const doc = buildArchitectureDocument(architecture, {
+      includeFunctionDetails: cfg.includeFunctionDetails,
+      includeDependencyGraph: cfg.includeDependencyGraph,
+      agentOptimized: cfg.agentOptimized,
+    });
 
-  const outputPath = join(workspaceRoot, cfg.architectureFile);
-  return { markdown: doc.fullMarkdown, outputPath };
+    const uri = vscode.Uri.file(outputPath);
+    if (vscode.workspace.textDocuments.some(d => d.uri.toString() === uri.toString() && d.isDirty)) {
+      throw new Error('Save the architecture document before updating.');
+    }
+    return doc.fullMarkdown;
+  }, update);
+  return outputPath;
 }
 
-async function writeAndOpenDocument(
-  markdown: string,
-  outputPath: string,
-): Promise<void> {
+async function openDocument(outputPath: string): Promise<void> {
   const uri = vscode.Uri.file(outputPath);
-  const encoder = new TextEncoder();
-  await vscode.workspace.fs.writeFile(uri, encoder.encode(markdown));
   const doc = await vscode.workspace.openTextDocument(uri);
   await vscode.window.showTextDocument(doc, { preview: false });
 }
@@ -118,71 +114,33 @@ async function writeAndOpenDocument(
 export function registerArchitectureCommands(
   context: vscode.ExtensionContext,
 ): void {
-  context.subscriptions.push(
-    vscode.commands.registerCommand(
-      'codemap.generateArchitectureDocument',
-      async () => {
-        const workspaceRoot = getWorkspaceRoot();
+  for (const action of ['generate', 'update']) {
+    context.subscriptions.push(vscode.commands.registerCommand(
+      'codemap.' + action + 'ArchitectureDocument', async () => {
+        const workspaceRoot = await selectRoot();
         if (!workspaceRoot) {
-          void vscode.window.showErrorMessage(
-            'CodeMap: Open a workspace folder first.',
-          );
           return;
         }
-
         try {
-          const { markdown, outputPath } = await runAnalysis(workspaceRoot);
-          await writeAndOpenDocument(markdown, outputPath);
-          void vscode.window.showInformationMessage(
-            `CodeMap: Architecture document written to ${outputPath}`,
-          );
+          const outputPath = await runAnalysis(workspaceRoot, action === 'update');
+          await openDocument(outputPath);
+          void vscode.window.showInformationMessage(`CodeMap: Architecture document written to ${outputPath}`);
         } catch (err) {
-          reportFailure(
-            'CodeMap: Failed to generate architecture document',
-            err,
-          );
+          reportFailure(`CodeMap: Failed to ${action} architecture document`, err);
         }
       },
-    ),
-  );
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand(
-      'codemap.updateArchitectureDocument',
-      async () => {
-        const workspaceRoot = getWorkspaceRoot();
-        if (!workspaceRoot) {
-          void vscode.window.showErrorMessage(
-            'CodeMap: Open a workspace folder first.',
-          );
-          return;
-        }
-
-        try {
-          const { markdown, outputPath } = await runAnalysis(workspaceRoot);
-          await writeAndOpenDocument(markdown, outputPath);
-          void vscode.window.showInformationMessage(
-            `CodeMap: Architecture document updated at ${outputPath}`,
-          );
-        } catch (err) {
-          reportFailure('CodeMap: Failed to update architecture document', err);
-        }
-      },
-    ),
-  );
+    ));
+  }
 
   context.subscriptions.push(
     vscode.commands.registerCommand('codemap.copyAgentContext', async () => {
-      const workspaceRoot = getWorkspaceRoot();
+      const workspaceRoot = await selectRoot();
       if (!workspaceRoot) {
-        void vscode.window.showErrorMessage(
-          'CodeMap: Open a workspace folder first.',
-        );
         return;
       }
 
       try {
-        const cfg = getConfig();
+        const cfg = getConfig(workspaceRoot);
         const result = await analyzeWithProgress(
           workspaceRoot,
           'CodeMap: Building agent context…',

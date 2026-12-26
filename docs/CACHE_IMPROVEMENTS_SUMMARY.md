@@ -1,5 +1,7 @@
 # Cache Improvements Summary
 
+> **Superseded (Dec 2026):** the JSON cache described below was replaced by the SQLite symbol index. See [09-database.md](09-database.md). Kept as history.
+
 ## Overview
 
 CodeMap now persists parsed file results across Extension Host restarts via a filesystem-backed disk cache. Interactive latency stays memory-first; disk is a warm second layer.

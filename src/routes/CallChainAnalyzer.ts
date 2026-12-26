@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { createCallResolver, type CallResolver } from '../parser/extractImports';
-import type { CalleeRef } from '../parser/types';
+import type { CalleeRef, SymbolKind } from '../parser/types';
 import type { SourceFileInfo } from '../analysis/types';
 import type { SourceTextReader } from '../analysis/SourceTextCache';
 import type { TsConfigInfo } from '../scanner/types';
@@ -12,7 +12,9 @@ import {
 } from '../utils/cancellation';
 import type {
   CallChainOptions,
+  FunctionTraceEntry,
   RouteDefinition,
+  StaticFunctionTrace,
   StaticRouteTrace,
   TraceCallEdge,
   TraceCallNode,
@@ -20,6 +22,7 @@ import type {
 } from './types';
 import {
   DEFAULT_CALL_CHAIN_MAX_DEPTH,
+  MAX_FUNCTION_TRACE_DEPTH,
   STATIC_TRACE_LIMITATIONS,
 } from './types';
 
@@ -115,6 +118,26 @@ export class CallChainContext {
     return result.callees;
   }
 
+  /**
+   * A traceable function in a file: a top-level symbol, or a class / object
+   * member by qualified name (`AuthService.login`).
+   */
+  findCallable(
+    filePath: string,
+    name: string,
+  ): { name: string; line: number; kind: string } | undefined {
+    const file = this.getFile(filePath);
+    if (!file) {
+      return undefined;
+    }
+    if (name.includes('.')) {
+      const m = file.methods?.find((x) => x.name === name);
+      return m ? { name: m.name, line: m.line, kind: 'Method' } : undefined;
+    }
+    const sym = file.symbols.find((x) => x.name === name);
+    return sym ? { name: sym.name, line: sym.line, kind: sym.kind } : undefined;
+  }
+
   isInWorkspace(filePath: string | undefined): boolean {
     if (!filePath) {
       return false;
@@ -162,6 +185,19 @@ function resolveEntryHandler(
     };
   }
 
+  // `UsersController.list` (NestJS): a class method, kept under its qualified name.
+  if (route.handlerSymbol.includes('.')) {
+    const method = ctx.findCallable(routeFilePath, route.handlerSymbol);
+    if (method) {
+      return {
+        filePath: routeFilePath,
+        functionName: method.name,
+        displayName: route.handlerSymbol,
+        line: method.line,
+      };
+    }
+  }
+
   const local = findInFile(routeFilePath, simpleName, route.handlerSymbol);
   if (local) {
     return local;
@@ -197,14 +233,17 @@ function makeResolvedNode(
   ctx: CallChainContext,
 ): TraceCallNode {
   const normalized = normalizePath(filePath);
-  const file = ctx.getFile(normalized);
-  const sym = file?.symbols.find((s) => s.name === functionName);
-  const symbolId = sym
-    ? symbolNodeId(normalized, sym.name, sym.kind)
-    : undefined;
+  const sym = ctx.findCallable(normalized, functionName);
+  // Methods are not graph nodes: give them a stable id, but no symbolId.
+  const symbolId =
+    sym && sym.kind !== 'Method'
+      ? symbolNodeId(normalized, sym.name, sym.kind as SymbolKind)
+      : undefined;
+  const methodId =
+    sym?.kind === 'Method' ? `method:${normalized}:${sym.name}` : undefined;
 
   return {
-    id: symbolId ?? `trace:${normalized}:${functionName}:${depth}`,
+    id: symbolId ?? methodId ?? `trace:${normalized}:${functionName}:${depth}`,
     symbolId,
     functionName: displayName,
     filePath: normalized,
@@ -247,14 +286,34 @@ function isDynamicCallee(name: string): boolean {
  * Bounded BFS static call-chain analysis from route handlers.
  * Reuses parser call resolution; does not perform its own AST walking.
  */
-export class CallChainAnalyzer {
-  analyzeRoute(
-    route: RouteDefinition,
-    ctx: CallChainContext,
-    options: CallChainOptions = {},
-  ): StaticRouteTrace {
-    const maxDepth = options.maxDepth ?? DEFAULT_CALL_CHAIN_MAX_DEPTH;
-    const limitations: string[] = [...STATIC_TRACE_LIMITATIONS];
+/** Symbol kinds a function trace may start from. */
+const FUNCTION_LIKE_KINDS: ReadonlySet<string> = new Set(['Function', 'Component', 'Method', 'Class']);
+
+function clampDepth(requested: number | undefined): number {
+  if (requested === undefined || !Number.isFinite(requested)) {
+    return DEFAULT_CALL_CHAIN_MAX_DEPTH;
+  }
+  return Math.min(MAX_FUNCTION_TRACE_DEPTH, Math.max(1, Math.trunc(requested)));
+}
+
+interface TraceWalk {
+  entryNode: TraceCallNode;
+  nodes: TraceCallNode[];
+  edges: TraceCallEdge[];
+  unresolved: TraceUnresolvedCall[];
+  truncated: boolean;
+}
+
+/**
+ * Bounded BFS over resolved callees from one entry function. Shared by route
+ * traces and function traces. Appends notes to `limitations`.
+ */
+function traceFromEntry(
+  entry: HandlerEntry,
+  ctx: CallChainContext,
+  maxDepth: number,
+  limitations: string[],
+): TraceWalk {
     const nodes: TraceCallNode[] = [];
     const edges: TraceCallEdge[] = [];
     const unresolved: TraceUnresolvedCall[] = [];
@@ -263,21 +322,6 @@ export class CallChainAnalyzer {
     const expanded = new Set<string>();
     let truncated = false;
     let truncationNoted = false;
-
-    const entry = resolveEntryHandler(route, ctx);
-    if (!entry) {
-      limitations.push('Route handler could not be resolved for static tracing.');
-      return {
-        routeId: route.id,
-        route,
-        nodes,
-        edges,
-        maxDepth,
-        truncated: false,
-        unresolved,
-        limitations,
-      };
-    }
 
     const entryNode = makeResolvedNode(
       entry.filePath,
@@ -336,23 +380,28 @@ export class CallChainAnalyzer {
           continue;
         }
 
-        if (displayName.includes('.') && callee.local && !callee.targetFile) {
-          unresolved.push({
-            fromNodeId: current.nodeId,
-            displayName,
-            reason: 'unsupported-pattern',
-            line: callee.line,
-          });
-          continue;
-        }
-
         let childNode: TraceCallNode;
         let targetFilePath: string;
         let targetFunctionName: string;
         let edgeResolved = true;
         let isCycle = false;
 
-        if (callee.targetFile && ctx.isInWorkspace(callee.targetFile)) {
+        if (
+          callee.targetFile &&
+          ctx.isInWorkspace(callee.targetFile) &&
+          callee.name.includes('.') &&
+          !ctx.findCallable(callee.targetFile, callee.name)
+        ) {
+          // `Type.member` where Type has no such member in that file
+          // (an interface, an inherited or dynamic member).
+          unresolved.push({
+            fromNodeId: current.nodeId,
+            displayName,
+            reason: 'missing-symbol',
+            line: callee.line,
+          });
+          continue;
+        } else if (callee.targetFile && ctx.isInWorkspace(callee.targetFile)) {
           targetFilePath = normalizePath(callee.targetFile);
           targetFunctionName = callee.name;
           childNode = makeResolvedNode(
@@ -364,9 +413,7 @@ export class CallChainAnalyzer {
             ctx,
           );
         } else if (callee.local && !callee.targetFile) {
-          const sym = ctx.getFile(current.filePath)?.symbols.find(
-            (s) => s.name === callee.name,
-          );
+          const sym = ctx.findCallable(current.filePath, callee.name);
           if (!sym) {
             unresolved.push({
               fromNodeId: current.nodeId,
@@ -417,6 +464,14 @@ export class CallChainAnalyzer {
         }
 
         if (!nodeById.has(childNode.id)) {
+          const module = childNode.resolution === 'external' ? callee.module : undefined;
+          if (callee.via || module) {
+            childNode = {
+              ...childNode,
+              ...(callee.via ? { via: callee.via } : {}),
+              ...(module ? { module: module.slice(0, 512) } : {}),
+            };
+          }
           nodeById.set(childNode.id, childNode);
           nodes.push(childNode);
         } else if (targetKey && expanded.has(targetKey)) {
@@ -433,6 +488,7 @@ export class CallChainAnalyzer {
             kind: 'calls',
             resolved: edgeResolved,
             isCycle: isCycle || undefined,
+            line: callee.line,
           });
         }
 
@@ -476,15 +532,103 @@ export class CallChainAnalyzer {
       return fromCmp !== 0 ? fromCmp : a.to.localeCompare(b.to);
     });
 
+    return { entryNode, nodes, edges, unresolved, truncated };
+}
+
+export class CallChainAnalyzer {
+  analyzeRoute(
+    route: RouteDefinition,
+    ctx: CallChainContext,
+    options: CallChainOptions = {},
+  ): StaticRouteTrace {
+    const maxDepth = options.maxDepth ?? DEFAULT_CALL_CHAIN_MAX_DEPTH;
+    const limitations: string[] = [...STATIC_TRACE_LIMITATIONS];
+
+    const entry = resolveEntryHandler(route, ctx);
+    if (!entry) {
+      limitations.push('Route handler could not be resolved for static tracing.');
+      return {
+        routeId: route.id,
+        route,
+        nodes: [],
+        edges: [],
+        maxDepth,
+        truncated: false,
+        unresolved: [],
+        limitations,
+      };
+    }
+
+    const walk = traceFromEntry(entry, ctx, maxDepth, limitations);
     return {
       routeId: route.id,
       route,
-      entryHandler: entryNode,
-      nodes,
-      edges,
+      entryHandler: walk.entryNode,
+      nodes: walk.nodes,
+      edges: walk.edges,
       maxDepth,
-      truncated,
-      unresolved,
+      truncated: walk.truncated,
+      unresolved: walk.unresolved,
+      limitations: [...new Set(limitations)].sort(),
+    };
+  }
+
+  /**
+   * Static call chain from any function in the workspace ("trace by
+   * function"). Unknown files and functions produce an error trace rather
+   * than throwing, because the request comes from the webview.
+   */
+  analyzeFunction(
+    target: FunctionTraceEntry,
+    ctx: CallChainContext,
+    options: CallChainOptions = {},
+  ): StaticFunctionTrace {
+    const maxDepth = clampDepth(options.maxDepth);
+    const filePath = normalizePath(target.filePath);
+    const key = `${filePath}#${target.functionName}`;
+    const limitations: string[] = [...STATIC_TRACE_LIMITATIONS];
+    const empty = (error: string): StaticFunctionTrace => ({
+      key,
+      functionName: target.functionName,
+      filePath,
+      nodes: [],
+      edges: [],
+      maxDepth,
+      truncated: false,
+      unresolved: [],
+      limitations: [...limitations].sort(),
+      error,
+    });
+
+    if (!ctx.isInWorkspace(filePath)) {
+      return empty('File is not part of the analyzed workspace.');
+    }
+    const sym = ctx.findCallable(filePath, target.functionName);
+    if (!sym || !FUNCTION_LIKE_KINDS.has(sym.kind)) {
+      return empty(`Function not found: ${target.functionName}`);
+    }
+
+    const walk = traceFromEntry(
+      {
+        filePath,
+        functionName: sym.name,
+        displayName: sym.name,
+        line: sym.line,
+      },
+      ctx,
+      maxDepth,
+      limitations,
+    );
+    return {
+      key,
+      functionName: sym.name,
+      filePath,
+      entry: walk.entryNode,
+      nodes: walk.nodes,
+      edges: walk.edges,
+      maxDepth,
+      truncated: walk.truncated,
+      unresolved: walk.unresolved,
       limitations: [...new Set(limitations)].sort(),
     };
   }

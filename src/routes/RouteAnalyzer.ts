@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { SourceFileInfo } from '../analysis/types';
 import type { SourceTextReader } from '../analysis/SourceTextCache';
-import { extractExpressRoutes } from '../parser/extractRoutes';
+import { extractRoutes } from '../parser/extractRoutes';
 import { throwIfAborted } from '../utils/cancellation';
 import type { RouteDefinition, RouteExtractionResult } from './types';
 
@@ -18,12 +18,12 @@ export interface RouteAnalyzerOptions {
  * method name. Kept in sync with HTTP_METHODS in extractRoutes.ts.
  */
 const ROUTE_METHOD_ACCESS =
-  /\.(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:get|post|put|patch|delete|options|head)\b/;
+  /\.(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:get|post|put|patch|delete|options|head|all)\b/;
 
 /**
  * Cheap, semantics-preserving pre-filter for the route extractor.
  *
- * extractExpressRoutes can only register a route when BOTH hold:
+ * extractRoutes (its Express part) can only register a route when BOTH hold:
  *  1. the file text contains the lowercase token `express` (an import of the
  *     express module or an `express()` / `express.Router()` call), and
  *  2. some `receiver.<httpMethod>` property access exists — every route is a
@@ -37,6 +37,31 @@ const ROUTE_METHOD_ACCESS =
  */
 export function mayContainExpressRoutes(content: string): boolean {
   return content.includes('express') && ROUTE_METHOD_ACCESS.test(content);
+}
+
+/** `.get('/x'` / `.post("/x"` / `.all('*'`: a registration whose path is written out. */
+const ROUTE_REGISTRATION =
+  /\.(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:get|post|put|patch|delete|options|head|all)\s*\(\s*['"`][/*]/;
+const ROUTE_OBJECT_FORM = /\.route\s*\(\s*\{/;
+const NEST_CONTROLLER = /@Controller\b/;
+const NEXT_ROUTE_FILE = /(?:^|\/)app\/(?:.*\/)?route\.[cm]?[jt]sx?$|(?:^|\/)pages\/api\//;
+
+/**
+ * Pre-filter for `extractRoutes`: false only when the file cannot hold a route
+ * of any supported framework. Express files keep the old check (any path
+ * string); other files need a written-out path, a Nest `@Controller`, or a
+ * Next.js route file location.
+ */
+export function mayContainRoutes(content: string, relativePath?: string): boolean {
+  if (mayContainExpressRoutes(content)) {
+    return true;
+  }
+  if (relativePath && NEXT_ROUTE_FILE.test(relativePath.replace(/\\/g, '/'))) {
+    return content.includes('export');
+  }
+  return (
+    ROUTE_REGISTRATION.test(content) || ROUTE_OBJECT_FORM.test(content) || NEST_CONTROLLER.test(content)
+  );
 }
 
 const DISK_READER: SourceTextReader = {
@@ -90,14 +115,15 @@ export class RouteAnalyzer {
         continue;
       }
 
-      if (!mayContainExpressRoutes(content)) {
+      if (!mayContainRoutes(content, file.relativePath)) {
         yield;
         continue;
       }
 
       try {
-        const fileRoutes = extractExpressRoutes({
+        const fileRoutes = extractRoutes({
           filePath: file.absolutePath,
+          relativePath: file.relativePath,
           content,
           symbols: file.symbols,
           imports: file.imports,

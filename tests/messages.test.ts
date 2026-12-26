@@ -67,6 +67,45 @@ describe('message protocol', () => {
     assert.equal(parsed.type, 'graph:patch');
   });
 
+  it('validates file:summarize from webview (right-click → Summarize)', () => {
+    const parsed = WebviewToExtensionSchema.parse({
+      type: 'file:summarize',
+      payload: { filePath: '/proj/README.md' },
+    });
+    assert.equal(parsed.type, 'file:summarize');
+    assert.throws(() => WebviewToExtensionSchema.parse({ type: 'file:summarize', payload: { filePath: '' } }));
+    assert.throws(() =>
+      WebviewToExtensionSchema.parse({ type: 'file:summarize', payload: { filePath: 'a'.repeat(4097) } }),
+    );
+    assert.throws(() => WebviewToExtensionSchema.parse({ type: 'file:summarize', payload: {} }));
+  });
+
+  it('validates file:summarize with an optional symbol', () => {
+    const ok = (payload: unknown) => WebviewToExtensionSchema.safeParse({ type: 'file:summarize', payload }).success;
+    assert.ok(ok({ filePath: '/ws/a.ts' }));
+    assert.ok(ok({ filePath: '/ws/a.ts', symbol: { name: 'UserService.load', line: 3 } }));
+    assert.ok(ok({ filePath: '/ws/a.ts', symbol: { name: 'f' } }));
+    assert.equal(ok({ filePath: '/ws/a.ts', symbol: { name: '' } }), false);
+    assert.equal(ok({ filePath: '/ws/a.ts', symbol: { name: 'x'.repeat(513) } }), false);
+    assert.equal(ok({ filePath: '/ws/a.ts', symbol: { name: 'f', line: 0 } }), false);
+  });
+
+  it('validates files:reveal (at most 20 paths)', () => {
+    assert.ok(WebviewToExtensionSchema.safeParse({ type: 'files:reveal', payload: { paths: ['/ws/a.ts'] } }).success);
+    assert.equal(
+      WebviewToExtensionSchema.safeParse({ type: 'files:reveal', payload: { paths: Array.from({ length: 21 }, () => '/a') } }).success,
+      false,
+    );
+    assert.equal(WebviewToExtensionSchema.safeParse({ type: 'files:reveal', payload: { paths: [''] } }).success, false);
+  });
+
+  it('validates git:status to the webview', () => {
+    assert.ok(
+      ExtensionToWebviewSchema.safeParse({ type: 'git:status', payload: { available: true, files: [{ path: '/ws/a.ts', status: 'modified' }] } })
+        .success,
+    );
+  });
+
   it('rejects unknown message types', () => {
     assert.throws(() =>
       ExtensionToWebviewSchema.parse({ type: 'nope', payload: {} }),

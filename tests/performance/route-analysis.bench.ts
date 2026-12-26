@@ -133,7 +133,7 @@ export async function runRouteAnalysisBenchmark(): Promise<BenchmarkSuiteResult>
   }
 
   suite.notes.push(
-    'Route extraction only AST-parses files containing both `express` and a `.get`/`.post`/… property access; handler files with type-only express imports cost one cheap regex scan.',
+    'Route extraction only AST-parses files that can hold a route (mayContainRoutes): `express` plus a `.get`/`.post`/… access, a written-out path like `.get(\'/x\'`, a Nest `@Controller`, or a Next.js route file; other files cost one cheap regex scan.',
     'Nested/mounted styles exercise app.use() prefix resolution; unresolved mounts are reported as low-confidence routes, never dropped.',
   );
   return suite;

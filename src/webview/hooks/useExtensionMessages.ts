@@ -1,3 +1,4 @@
+import { finishesRouteRequest } from '../routeLoading';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ExtensionToWebview, WebviewToExtension } from '../../../shared/messages';
 import { safeParseExtensionToWebview } from '../../../shared/messages';
@@ -9,6 +10,22 @@ import {
   type GraphPatch,
   type GraphSnapshot,
 } from '../../../shared/graph';
+import {
+  clearChangeMark,
+  mergeChangeMarks,
+  pruneChangeMarks,
+  type ChangeMarks,
+  type GitStatusPayload,
+  type LiveChanges,
+} from '../../../shared/liveChanges';
+
+const NO_GIT_STATUS: GitStatusPayload = { available: false, files: [] };
+
+/** Latest live-update batch; `seq` changes on every batch (drives the toast). */
+export interface LiveChangeBatch {
+  seq: number;
+  changes: LiveChanges;
+}
 
 declare global {
   interface Window {
@@ -24,6 +41,23 @@ const vscodeApi = window.acquireVsCodeApi?.();
 
 export function postToExtension(message: WebviewToExtension): void {
   vscodeApi?.postMessage(message);
+}
+
+/** VS Code's per-webview saved state (kept when the webview reloads). */
+export function getSavedWebviewState(): unknown {
+  try {
+    return vscodeApi?.getState();
+  } catch {
+    return undefined;
+  }
+}
+
+export function setSavedWebviewState(state: unknown): void {
+  try {
+    vscodeApi?.setState(state);
+  } catch {
+    // Not in VS Code (tests) or state not serializable: nothing to keep.
+  }
 }
 
 function mergePatch(
@@ -55,6 +89,13 @@ export function useExtensionMessages(): {
   refreshRuntimeTraces: () => void;
   selectRuntimeTrace: (routeId: string, traceId: string) => void;
   clearRuntimeOverlay: () => void;
+  changeMarks: ChangeMarks;
+  lastChangeBatch: LiveChangeBatch | null;
+  markNodeSeen: (nodeId: string) => void;
+  clearChangeMarks: () => void;
+  dismissChangeBatch: () => void;
+  /** Git status of workspace files (node borders). */
+  gitStatus: GitStatusPayload;
 } {
   const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
   const [lastPatch, setLastPatch] = useState<GraphPatch | null>(null);
@@ -68,7 +109,19 @@ export function useExtensionMessages(): {
   const [runtimeTraces, setRuntimeTraces] = useState<RuntimeTraceSummaryWire[]>([]);
   const [runtimeOverlay, setRuntimeOverlay] = useState<TraceOverlayWire | null>(null);
   const [runtimeOverlayError, setRuntimeOverlayError] = useState<string | null>(null);
+  const [changeMarks, setChangeMarks] = useState<ChangeMarks>(() => new Map());
+  const [lastChangeBatch, setLastChangeBatch] = useState<LiveChangeBatch | null>(null);
+  const [gitStatus, setGitStatus] = useState<GitStatusPayload>(NO_GIT_STATUS);
   const readySent = useRef(false);
+
+  const markNodeSeen = useCallback((nodeId: string) => {
+    setChangeMarks((prev) => clearChangeMark(prev, nodeId));
+  }, []);
+  const clearChangeMarks = useCallback(() => {
+    setChangeMarks((prev) => (prev.size ? new Map() : prev));
+    setLastChangeBatch(null);
+  }, []);
+  const dismissChangeBatch = useCallback(() => setLastChangeBatch(null), []);
 
   const clearLastPatch = useCallback(() => setLastPatch(null), []);
 
@@ -101,14 +154,29 @@ export function useExtensionMessages(): {
       return;
     }
     const msg: ExtensionToWebview = parsed.data;
+    if (finishesRouteRequest(msg.type, msg.type === 'error' ? msg.payload.scope : undefined)) {
+      setRouteTraceLoading(false);
+    }
     switch (msg.type) {
-      case 'graph:full':
+      case 'graph:full': {
+        const ids = new Set(msg.payload.nodes.map((n) => n.id));
+        setChangeMarks((prev) => pruneChangeMarks(prev, ids));
         setSnapshot(msg.payload);
         setLastPatch(null);
         setFullVersion((v) => v + 1);
         setProgress(null);
         setError(null);
         break;
+      }
+      case 'git:status':
+        setGitStatus(msg.payload);
+        break;
+      case 'graph:changes': {
+        const changes = msg.payload;
+        setChangeMarks((prev) => mergeChangeMarks(prev, changes));
+        setLastChangeBatch((prev) => ({ seq: (prev?.seq ?? 0) + 1, changes }));
+        break;
+      }
       case 'graph:patch':
         setSnapshot((prev) => {
           if (!prev) {
@@ -117,6 +185,19 @@ export function useExtensionMessages(): {
           return mergePatch(prev, msg.payload);
         });
         setLastPatch(msg.payload);
+        if (msg.payload.removeNodeIds.length) {
+          const removed = new Set(msg.payload.removeNodeIds);
+          for (const n of msg.payload.upsertNodes) {
+            removed.delete(n.id);
+          }
+          setChangeMarks((prev) => {
+            if (prev.size === 0) {
+              return prev;
+            }
+            const live = new Set([...prev.keys()].filter((id) => !removed.has(id)));
+            return pruneChangeMarks(prev, live);
+          });
+        }
         setProgress(null);
         break;
       case 'progress':
@@ -133,9 +214,10 @@ export function useExtensionMessages(): {
       case 'search:results':
         break;
       case 'routeTrace:data':
+        setRuntimeOverlay(null);
+        setRuntimeOverlayError(null);
         setRouteTraceData(msg.payload);
         setRuntimeTraces(msg.payload.runtimeTraces ?? []);
-        setRouteTraceLoading(false);
         setViewMode('route-trace');
         setError(null);
         break;
@@ -183,5 +265,11 @@ export function useExtensionMessages(): {
     refreshRuntimeTraces,
     selectRuntimeTrace,
     clearRuntimeOverlay,
+    changeMarks,
+    lastChangeBatch,
+    markNodeSeen,
+    clearChangeMarks,
+    dismissChangeBatch,
+    gitStatus,
   };
 }

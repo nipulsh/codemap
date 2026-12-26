@@ -13,5 +13,21 @@ vsc-extension-quickstart.md
 **/*.tsx
 **/.vscode-test.*
 esbuild.mjs
+parser-version.mjs
+.github/**
 plan.md
 node_modules/**
+docs/**
+image.png
+CONTRIBUTING.md
+out/vscode-test/**
+out/test/**
+out-tsc/**
+.vscode-test/**
+.claude/**
+**/.env*
+.freebuff/**
+# Empty stubs left in out/ by an old tsc build; extension.js is a single esbuild bundle
+out/commands/**
+out/scanner/**
+out/utils/**

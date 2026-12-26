@@ -220,11 +220,11 @@ export function buildArchitectureDocument(
   options: DocumentBuildOptions = {},
 ): GeneratedDocument {
   const fullMarkdown = buildFullMarkdown(arch, options);
-  const agentContext = buildAgentContext(arch);
+  const agentContext = options.agentOptimized === false ? fullMarkdown : buildAgentContext(arch);
 
   return {
     fullMarkdown,
-    agentContext: options.agentOptimized === false ? agentContext : agentContext,
+    agentContext,
   };
 }
 

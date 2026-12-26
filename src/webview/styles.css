@@ -44,6 +44,7 @@ body,
 
 .cm-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
@@ -74,15 +75,6 @@ body,
 .cm-progress {
   color: var(--cm-muted);
   font-size: 12px;
-}
-
-.cm-banner {
-  padding: 6px 12px;
-  background: var(--cm-banner-bg);
-  color: var(--cm-muted);
-  font-size: 12px;
-  border-bottom: 1px solid var(--cm-border);
-  flex-shrink: 0;
 }
 
 .cm-error {
@@ -769,4 +761,1033 @@ body,
 .cm-edge-overlay-runtime-only {
   stroke: #61afef !important;
   stroke-dasharray: 2 2;
+}
+
+/* Toolbar node-colour legend */
+.cm-node-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cm-node-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--cm-muted);
+  cursor: help;
+}
+
+.cm-node-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  border: 1px solid var(--cm-border);
+  color: var(--cm-fg);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* ── Symbol search (index) ─────────────────────────────── */
+.cm-symsearch {
+  position: relative;
+}
+
+.cm-symsearch-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 50;
+  width: min(560px, 90vw);
+  background: var(--vscode-editorWidget-background, var(--cm-banner-bg));
+  border: 1px solid var(--cm-border);
+  border-radius: 3px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.cm-symsearch-list {
+  list-style: none;
+  margin: 0;
+  padding: 2px 0;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.cm-symsearch-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.cm-symsearch-item-active {
+  background: var(--vscode-list-activeSelectionBackground, rgba(0, 120, 212, 0.3));
+  color: var(--vscode-list-activeSelectionForeground, inherit);
+}
+
+.cm-symsearch-badge {
+  flex: 0 0 18px;
+  text-align: center;
+  font-weight: 600;
+  color: var(--cm-muted);
+}
+
+.cm-symsearch-label {
+  flex: 0 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cm-symsearch-path {
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--cm-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+
+.cm-symsearch-empty {
+  padding: 6px 8px;
+  color: var(--cm-muted);
+  font-size: 12px;
+}
+
+.cm-symsearch-footer {
+  padding: 4px 8px;
+  border-top: 1px solid var(--cm-border);
+  color: var(--cm-muted);
+  font-size: 11px;
+}
+
+.cm-index-toast {
+  color: var(--cm-muted);
+  font-size: 12px;
+}
+
+/* ── Shortcuts help ("?" icon, hover / focus popover) ─── */
+.cm-help {
+  position: relative;
+  margin-left: auto;
+}
+
+.cm-help-trigger {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--cm-border);
+  background: transparent;
+  color: var(--cm-muted);
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 1;
+  cursor: help;
+}
+
+.cm-help-trigger:hover,
+.cm-help-trigger:focus-visible {
+  color: var(--vscode-foreground, inherit);
+  border-color: var(--cm-accent);
+  outline: none;
+}
+
+.cm-help-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  width: min(520px, 92vw);
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 10px 12px;
+  background: var(--vscode-editorWidget-background, var(--cm-banner-bg));
+  border: 1px solid var(--cm-border);
+  border-radius: 4px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.12s ease 0.15s, visibility 0s linear 0.27s;
+}
+
+/* Stays open while the pointer moves from the icon onto the popover. */
+.cm-help:hover .cm-help-popover,
+.cm-help:focus-within .cm-help-popover {
+  visibility: visible;
+  opacity: 1;
+  transition-delay: 0.15s, 0s;
+}
+
+.cm-help-section + .cm-help-section {
+  margin-top: 8px;
+}
+
+.cm-help-title {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--cm-muted);
+}
+
+.cm-help-list {
+  margin: 0;
+}
+
+.cm-help-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 40%) 1fr;
+  gap: 10px;
+  padding: 2px 0;
+}
+
+.cm-help-row dd {
+  margin: 0;
+}
+
+.cm-help-row kbd {
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 11px;
+  padding: 1px 4px;
+  border: 1px solid var(--cm-border);
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
+.cm-help-foot {
+  margin: 8px 0 0;
+  color: var(--cm-muted);
+  font-size: 11px;
+}
+
+/* Node is waiting for its background parse. */
+.cm-node-parsing {
+  animation: cm-parsing-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes cm-parsing-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-node-parsing {
+    animation: none;
+  }
+}
+
+/* Export → import flow: edges run importer → imported, so the dashes move backwards (toward the importer). */
+.react-flow__edge.cm-edge-flow path.react-flow__edge-path {
+  stroke-dasharray: 6 4;
+  animation: cm-import-flow 0.8s linear infinite;
+}
+
+.react-flow__edge.cm-edge-dynamicImport.cm-edge-flow path.react-flow__edge-path {
+  stroke-dasharray: 2 3;
+  animation-duration: 0.5s;
+}
+
+@keyframes cm-import-flow {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 10;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .react-flow__edge.cm-edge-flow path.react-flow__edge-path {
+    animation: none;
+  }
+}
+
+/* Full name of the hovered node (toolbar). Cut at the start so the name stays visible. */
+.cm-hover-name {
+  flex: 1 1 220px;
+  min-width: 0;
+  min-height: 1.2em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 12px;
+  color: var(--vscode-foreground, inherit);
+}
+
+.cm-hover-name bdi {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+/* Import trace: right-click menu and right-side panel (importTrace.ts). */
+.cm-main-with-panel {
+  display: flex;
+}
+
+.cm-main-with-panel > .cm-graph-wrap,
+.cm-main-with-panel > .cm-empty {
+  flex: 1;
+  min-width: 0;
+}
+
+.cm-context-menu {
+  position: absolute;
+  z-index: 20;
+  min-width: 180px;
+  padding: 4px;
+  background: var(--vscode-menu-background, var(--cm-bg));
+  color: var(--vscode-menu-foreground, var(--cm-fg));
+  border: 1px solid var(--vscode-menu-border, var(--cm-border));
+  border-radius: 4px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+
+.cm-context-menu button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cm-context-menu button:hover,
+.cm-context-menu button:focus-visible {
+  background: var(--vscode-menu-selectionBackground, var(--cm-accent));
+  color: var(--vscode-menu-selectionForeground, var(--cm-accent-fg));
+  outline: none;
+}
+
+.cm-context-menu-sub {
+  font-size: 11px;
+  opacity: 0.75;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-trace-panel {
+  width: 300px;
+  flex: 0 0 300px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-left: 1px solid var(--cm-border);
+  background: var(--vscode-sideBar-background, var(--cm-bg));
+  font-size: 12px;
+}
+
+.cm-trace-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.cm-trace-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cm-trace-kind,
+.cm-trace-tag,
+.cm-trace-count {
+  font-size: 10px;
+  font-weight: 400;
+  padding: 0 4px;
+  border: 1px solid var(--cm-border);
+  border-radius: 2px;
+  color: var(--cm-muted);
+}
+
+.cm-trace-close {
+  border: 0;
+  background: transparent;
+  color: var(--cm-fg);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.cm-trace-all {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 0 6px;
+  border-bottom: 1px solid var(--cm-border);
+}
+
+.cm-trace-section h3 {
+  margin: 10px 0 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--cm-muted);
+}
+
+.cm-trace-section ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.cm-trace-section li {
+  padding: 3px 0;
+}
+
+.cm-trace-section label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+}
+
+.cm-trace-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.cm-trace-names {
+  margin-left: 22px;
+  color: var(--cm-muted);
+  font-size: 11px;
+  word-break: break-word;
+}
+
+.cm-trace-empty,
+.cm-trace-note {
+  color: var(--cm-muted);
+  font-size: 11px;
+  margin: 2px 0;
+}
+
+.cm-trace-note {
+  margin-top: 12px;
+}
+
+.react-flow__node.cm-traced .cm-node {
+  outline: 2px dashed var(--cm-accent);
+  outline-offset: 3px;
+}
+
+/* Trace panel: workspace search details. */
+.cm-trace-nobox {
+  display: inline-block;
+  width: 13px;
+  flex: 0 0 13px;
+}
+.cm-trace-open {
+  margin-left: 4px;
+  padding: 0 4px;
+  border: none;
+  background: none;
+  color: var(--vscode-textLink-foreground, #3794ff);
+  cursor: pointer;
+  font-size: 11px;
+}
+.cm-trace-open:hover,
+.cm-trace-open:focus-visible {
+  text-decoration: underline;
+}
+.cm-trace-users,
+.cm-trace-via {
+  margin-left: 20px;
+  font-size: 11px;
+  opacity: 0.75;
+}
+.cm-trace-error {
+  color: var(--vscode-errorForeground, #f48771);
+  font-size: 12px;
+}
+
+/* ---- Route tracer: "trace by" tabs ---- */
+.cm-traceby-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 6px 8px 0;
+  border-bottom: 1px solid var(--cm-border);
+}
+
+.cm-traceby-tab {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--cm-muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 8px 6px;
+  cursor: pointer;
+}
+
+.cm-traceby-tab:hover:not(:disabled) {
+  color: var(--cm-fg);
+}
+
+.cm-traceby-tab-active {
+  color: var(--cm-fg);
+  border-bottom-color: var(--cm-accent);
+}
+
+.cm-traceby-tab:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.cm-traceby-soon {
+  font-size: 9px;
+  text-transform: uppercase;
+  border: 1px solid var(--cm-border);
+  border-radius: 6px;
+  padding: 0 4px;
+  margin-left: 2px;
+}
+
+/* ---- Function tracer: sidebar ---- */
+.cm-fn-search input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.cm-fn-count {
+  margin: 0;
+  padding: 4px 12px 6px;
+  font-size: 11px;
+  color: var(--cm-muted);
+}
+
+/* No list from the host, or nothing found: say why, readably. */
+.cm-fn-count-problem {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--vscode-editorWarning-foreground, #cca700);
+}
+
+.cm-fn-item {
+  width: 100%;
+  display: grid;
+  gap: 2px;
+  padding: 6px 12px;
+  background: none;
+  border: none;
+  color: var(--cm-fg);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cm-fn-item:hover {
+  background: color-mix(in srgb, var(--cm-accent) 12%, transparent);
+}
+
+.cm-fn-name {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-fn-path {
+  font-size: 10px;
+  color: var(--cm-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+/* ---- Function tracer: toolbar + legend ---- */
+.cm-fn-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--cm-border);
+  flex-wrap: wrap;
+}
+
+.cm-fn-breadcrumb {
+  font-size: 12px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-fn-breadcrumb [aria-current='page'] {
+  color: var(--cm-fg);
+  font-weight: 600;
+}
+
+.cm-fn-crumb-sep {
+  color: var(--cm-muted);
+}
+
+.cm-fn-spacer {
+  flex: 1;
+}
+
+.cm-fn-check {
+  font-size: 12px;
+  color: var(--cm-muted);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.cm-fn-legend {
+  display: flex;
+  gap: 14px;
+  padding: 4px 12px;
+  font-size: 11px;
+  color: var(--cm-muted);
+  flex-wrap: wrap;
+}
+
+.cm-fn-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cm-fn-legend-next,
+.cm-fn-legend-uses {
+  display: inline-block;
+  width: 22px;
+  border-top: 2px solid var(--cm-accent);
+}
+
+.cm-fn-legend-uses {
+  border-top: 2px dashed var(--cm-muted);
+}
+
+.cm-fn-note {
+  margin: 4px 12px;
+  font-size: 12px;
+  color: var(--cm-muted);
+}
+
+.cm-fn-error {
+  color: var(--cm-error);
+}
+
+/* ---- Function flow graph nodes ---- */
+.cm-flow-node {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 12px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--cm-function) 70%, #fff 30%);
+  background: var(--cm-function);
+  color: var(--cm-fg);
+  font-size: 13px;
+  cursor: default;
+}
+
+.cm-flow-root {
+  border: 2px solid var(--cm-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cm-accent) 30%, transparent);
+}
+
+.cm-flow-branch {
+  background: color-mix(in srgb, var(--cm-function) 70%, var(--cm-bg));
+}
+
+.cm-flow-cat-utility {
+  border-style: dashed;
+}
+
+.cm-flow-cat-external {
+  background: color-mix(in srgb, var(--cm-workspace) 55%, var(--cm-bg));
+  border-style: dotted;
+  opacity: 0.85;
+}
+
+.cm-flow-cycle {
+  background: color-mix(in srgb, var(--cm-cycle) 70%, var(--cm-bg));
+}
+
+.cm-flow-text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.2;
+}
+
+.cm-flow-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-flow-sub {
+  font-size: 10px;
+  color: var(--cm-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-flow-badge {
+  flex-shrink: 0;
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--cm-bg) 55%, transparent);
+  color: var(--cm-muted);
+}
+
+.cm-flow-toggle,
+.cm-flow-open {
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--cm-bg) 55%, transparent);
+  color: var(--cm-fg);
+  border: 1px solid var(--cm-border);
+  border-radius: 10px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.cm-flow-open {
+  opacity: 0;
+  border-color: transparent;
+}
+
+.cm-flow-node:hover .cm-flow-open,
+.cm-flow-open:focus-visible {
+  opacity: 0.9;
+}
+
+.cm-flow-toggle:hover,
+.cm-flow-open:hover {
+  border-color: var(--cm-accent);
+}
+
+/* ---- Function flow graph edges ---- */
+.cm-flow-edge-next .react-flow__edge-path {
+  stroke: var(--cm-accent);
+  stroke-width: 2;
+}
+
+.cm-flow-edge-uses .react-flow__edge-path {
+  stroke: var(--cm-muted);
+  stroke-width: 1.25;
+  stroke-dasharray: 5 4;
+}
+
+.cm-flow-edge-cycle .react-flow__edge-path {
+  stroke: var(--cm-error);
+}
+
+/* Multi-select: box, selected nodes, and the group frame React Flow draws around them. */
+.react-flow__selection {
+  background: color-mix(in srgb, var(--vscode-focusBorder, #007fd4) 12%, transparent);
+  border: 1px dashed var(--vscode-focusBorder, #007fd4);
+}
+.react-flow__nodesselection-rect {
+  background: color-mix(in srgb, var(--vscode-focusBorder, #007fd4) 6%, transparent);
+  border: 1px dashed var(--vscode-focusBorder, #007fd4);
+  cursor: grab;
+}
+.react-flow__node.selected .cm-node {
+  outline: 2px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: 2px;
+}
+
+/* ---- Variables tab (route tracer) ---- */
+.cm-var-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  padding: 0 12px 6px;
+}
+
+.cm-var-chip {
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--cm-border);
+  background: transparent;
+  color: var(--cm-muted);
+  cursor: pointer;
+}
+
+.cm-var-chip-on {
+  border-color: var(--cm-accent);
+  color: var(--cm-fg);
+  background: color-mix(in srgb, var(--cm-accent) 18%, transparent);
+}
+
+.cm-var-refresh {
+  margin-left: auto;
+  font-size: 11px;
+}
+
+.cm-var-kind-tag {
+  display: inline-block;
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--cm-muted) 22%, transparent);
+  color: var(--cm-fg);
+  vertical-align: 1px;
+}
+
+.cm-var-group-state { background: color-mix(in srgb, #b180d7 35%, transparent); }
+.cm-var-group-module { background: color-mix(in srgb, #4fc1ff 30%, transparent); }
+.cm-var-group-class { background: color-mix(in srgb, #dcdcaa 30%, transparent); }
+.cm-var-group-query { background: color-mix(in srgb, #4ec9b0 30%, transparent); }
+
+.cm-var-owner {
+  color: var(--cm-muted);
+  font-size: 11px;
+}
+
+.cm-var-title {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-var-kinds {
+  display: flex;
+  gap: 8px;
+}
+
+.cm-var-total {
+  color: var(--cm-muted);
+  font-size: 11px;
+}
+
+/* Access colours: create = green, read = blue, update = amber, delete = red. */
+.cm-var-kind-create { --cm-var-color: #3fb950; }
+.cm-var-kind-read { --cm-var-color: #4fc1ff; }
+.cm-var-kind-update { --cm-var-color: #d29922; }
+.cm-var-kind-delete { --cm-var-color: #f85149; }
+.cm-var-kind-none { --cm-var-color: var(--cm-muted); }
+.cm-var-role-source { --cm-var-color: #b180d7; }
+.cm-var-role-route { --cm-var-color: #4ec9b0; }
+
+.cm-var-kind-toggle input {
+  accent-color: var(--cm-var-color);
+}
+
+.cm-var-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--cm-var-color);
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+
+.cm-var-access-list .cm-var-kind-tag,
+.cm-var-details .cm-var-kind-tag {
+  background: color-mix(in srgb, var(--cm-var-color) 35%, transparent);
+}
+
+.cm-var-node {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--cm-border);
+  border-left: 5px solid var(--cm-var-color);
+  background: color-mix(in srgb, var(--cm-var-color) 14%, var(--cm-bg));
+  color: var(--cm-fg);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.cm-var-node.cm-var-role-declaration {
+  border: 2px solid var(--cm-accent);
+  border-left: 5px solid var(--cm-var-color);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cm-accent) 25%, transparent);
+}
+
+.cm-var-node.cm-var-role-source,
+.cm-var-node.cm-var-role-route {
+  border-style: dashed;
+  border-left-style: solid;
+}
+
+.cm-var-selected {
+  outline: 2px solid var(--cm-accent);
+  outline-offset: 2px;
+}
+
+.cm-var-node:hover .cm-flow-open,
+.cm-var-node .cm-flow-open:focus-visible {
+  opacity: 0.9;
+}
+
+.cm-var-counts {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--cm-muted);
+  white-space: nowrap;
+}
+
+.cm-var-edge .react-flow__edge-path {
+  stroke: var(--cm-muted);
+  stroke-width: 1.5;
+}
+
+.cm-var-edge-import .react-flow__edge-path,
+.cm-var-edge-argument .react-flow__edge-path,
+.cm-var-edge-prop .react-flow__edge-path,
+.cm-var-edge-return .react-flow__edge-path {
+  stroke: var(--cm-accent);
+}
+
+.cm-var-edge-dispatch .react-flow__edge-path {
+  stroke: #d29922;
+}
+
+.cm-var-edge-source .react-flow__edge-path,
+.cm-var-edge-response .react-flow__edge-path,
+.cm-var-edge-request .react-flow__edge-path {
+  stroke: #b180d7;
+  stroke-width: 2;
+}
+
+.cm-var-edge-maybe .react-flow__edge-path {
+  stroke-dasharray: 5 4;
+}
+
+.cm-var-edge .react-flow__edge-text {
+  fill: var(--cm-muted);
+  font-size: 10px;
+}
+
+.cm-var-edge .react-flow__edge-textbg {
+  fill: var(--cm-bg);
+}
+
+.cm-var-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 8px;
+}
+
+.cm-var-body .cm-trace-graph {
+  flex: 1;
+  min-width: 0;
+}
+
+.cm-var-details {
+  width: 320px;
+  flex-shrink: 0;
+  overflow: auto;
+  border-left: 1px solid var(--cm-border);
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.cm-var-details-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.cm-var-access-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.cm-var-access {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: baseline;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: var(--cm-fg);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 4px;
+  cursor: pointer;
+}
+
+.cm-var-access:hover,
+.cm-var-access:focus-visible {
+  border-color: var(--cm-border);
+  background: color-mix(in srgb, var(--cm-accent) 10%, transparent);
+}
+
+.cm-var-access-line,
+.cm-var-access-path {
+  color: var(--cm-muted);
+  font-size: 11px;
+}
+
+.cm-var-flag {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px dashed var(--cm-muted);
+  color: var(--cm-muted);
+}
+
+.cm-var-access-text {
+  flex-basis: 100%;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
