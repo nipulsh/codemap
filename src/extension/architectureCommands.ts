@@ -79,27 +79,29 @@ async function runAnalysis(
 ): Promise<string> {
   const cfg = getConfig(workspaceRoot);
   const outputPath = documentPath(workspaceRoot, cfg.architectureFile);
-  const result = await analyzeWithProgress(
-    workspaceRoot,
-    'CodeMap: Analyzing workspace…',
-  );
+  await saveArchitecture(workspaceRoot, cfg.architectureFile, async () => {
+    const result = await analyzeWithProgress(
+      workspaceRoot,
+      'CodeMap: Analyzing workspace…',
+    );
 
-  if (result.files.length === 0) {
-    throw new Error('No analyzable source files found in the workspace.');
-  }
+    if (result.files.length === 0) {
+      throw new Error('No analyzable source files found in the workspace.');
+    }
 
-  const architecture = analyzeArchitecture(result);
-  const doc = buildArchitectureDocument(architecture, {
-    includeFunctionDetails: cfg.includeFunctionDetails,
-    includeDependencyGraph: cfg.includeDependencyGraph,
-    agentOptimized: cfg.agentOptimized,
-  });
+    const architecture = analyzeArchitecture(result);
+    const doc = buildArchitectureDocument(architecture, {
+      includeFunctionDetails: cfg.includeFunctionDetails,
+      includeDependencyGraph: cfg.includeDependencyGraph,
+      agentOptimized: cfg.agentOptimized,
+    });
 
-  const uri = vscode.Uri.file(outputPath);
-  if (vscode.workspace.textDocuments.some(d => d.uri.toString() === uri.toString() && d.isDirty)) {
-    throw new Error('Save the architecture document before updating.');
-  }
-  await saveArchitecture(workspaceRoot, cfg.architectureFile, doc.fullMarkdown, update);
+    const uri = vscode.Uri.file(outputPath);
+    if (vscode.workspace.textDocuments.some(d => d.uri.toString() === uri.toString() && d.isDirty)) {
+      throw new Error('Save the architecture document before updating.');
+    }
+    return doc.fullMarkdown;
+  }, update);
   return outputPath;
 }
 

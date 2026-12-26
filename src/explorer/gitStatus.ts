@@ -4,7 +4,7 @@
  * the repo's fsmonitor hook (repo config must not be able to run a program).
  */
 import { execFile } from 'node:child_process';
-import { relative } from 'node:path';
+import { relative, resolve } from 'node:path';
 import { shouldIgnoreDirectory } from '../scanner/ignore';
 import { normalizePath, toPosix } from '../utils/path';
 import {
@@ -202,8 +202,15 @@ export class GitStatusService {
       return this.top;
     }
     try {
-      const out = (await this.git(['rev-parse', '--show-toplevel'])).trim();
-      this.top = out ? normalizePath(out) : undefined;
+      // Git expands Windows 8.3 paths. Keep the spelling used by the editor
+      // and graph by walking up from the workspace using Git's relative depth.
+      const out = await this.git(['rev-parse', '--show-toplevel', '--show-cdup']);
+      const [top, up] = out.split(/\r?\n/);
+      if (top) {
+        this.top = up !== undefined && /^(?:\.\.\/)*$/.test(up)
+          ? normalizePath(resolve(this.root, up))
+          : normalizePath(top);
+      }
     } catch {
       this.top = undefined;
     }

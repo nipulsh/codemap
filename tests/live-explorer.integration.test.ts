@@ -719,6 +719,26 @@ describe('git status from a real repository (GitStatusService → git:status pay
     }
   });
 
+  it('keeps workspace paths when Git expands a Windows short directory name', async () => {
+    const root = normalizePath(join(tmpdir(), 'RUNNER~1', 'project'));
+    const expanded = normalizePath(join(tmpdir(), 'Runner Admin', 'project'));
+    for (const nested of [false, true]) {
+      const workspace = nested ? root + '/app' : root;
+      const file = workspace + '/new.ts';
+      const svc = new GitStatusService(workspace, {
+        run: async args => {
+          if (args.includes('--show-toplevel')) {
+            return expanded + '\n' + (args.includes('--show-cdup') ? (nested ? '../\n' : '\n') : '');
+          }
+          return '?? ' + (nested ? 'app/' : '') + 'new.ts\0';
+        },
+      });
+      assert.equal(await svc.topLevel(), root);
+      assert.deepEqual((await svc.read()).files, [{ path: file, status: 'untracked' }]);
+      assert.deepEqual(await svc.fileChanges(file), { status: 'untracked' });
+    }
+  });
+
   it('an untrusted workspace never runs git', async () => {
     let ran = 0;
     const svc = new GitStatusService(repo, {
