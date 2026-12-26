@@ -12,7 +12,7 @@ Thanks for contributing. This guide covers the shortest path from clone to a use
 
 ## Prerequisites
 
-- Node.js 18+
+- Node.js 24
 - npm
 - Visual Studio Code 1.85+ (recommended for F5 debugging)
 
@@ -42,7 +42,7 @@ Press **F5** to open the Extension Development Host, then run **CodeMap: Open Ar
 | `npm run typecheck` | `tsc` for extension + webview |
 | `npm run test:unit` | Unit / fixture tests |
 | `npm run lint` | ESLint |
-| `npm run test:vscode` | End-to-end tests in a real VS Code (`npm test` runs a stale scaffold; see docs/14 § Known gaps) |
+| `npm run test:vscode` | End-to-end tests in a real VS Code |
 
 ## Packaging and publishing
 
@@ -83,7 +83,7 @@ Start with [docs/README.md](docs/README.md) if you are new to the codebase. Trea
 
 ## Pull requests
 
-1. Run `npm run typecheck`, `npm run lint`, and `npm run test:unit` locally
+1. Run `npm test` locally for build, lint, type checks and both test suites
 2. Update docs when behavior or architecture changes
 3. Describe **why** in the PR body; link related issues
 4. Keep PRs focused — one concern per PR when practical

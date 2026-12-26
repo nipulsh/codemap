@@ -158,7 +158,7 @@ Unit tests are the fastest way to debug parser/graph issues without F5:
 ### Variables tab: empty list, missing variable, or "not in the current list"
 
 - **"Scanning variables…" forever / Invalid webview message:** the extension host runs an older build without `variableCatalog:request`. `npm run compile`, then **Developer: Reload Window** (or **Developer: Restart Extension Host**).
-- **A new file's variables are missing:** the file list comes from the route analysis, which runs once per panel. Close and reopen the CodeMap panel (Refresh only re-reads existing files). The CodeMap output channel logs `variables: N in M files` per list build.
+- **A new file is missing from Variables.** Run Refresh Graph and check the CodeMap output for the updated file count.
 - **"This variable is not in the current list":** the list was rebuilt (Refresh / tab reopen) and keys moved with the edited lines. Pick the variable again.
 - **A primitive constant is missing:** by design (`const MAX = 20` can never change). `let` is always listed.
 

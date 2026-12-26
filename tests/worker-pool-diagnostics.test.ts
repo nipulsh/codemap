@@ -76,12 +76,12 @@ describe('WorkerPool diagnostics', () => {
     const pool = new WorkerPool({
       workerScript: mock('slowReadyWorker.js'), // posts ready after 150 ms
       numWorkers: 1,
-      startTimeoutMs: 400,
+      startTimeoutMs: 2_000,
       onEvent: (e) => events.push(e),
     });
     try {
       const parsed = pool.parseFile({ workspaceRoot: '/ws', file: { absolutePath: '/ws/a.ts' }, tsconfigs: [] });
-      busyWait(1_000); // like a synchronous workspace scan or trace on the extension host
+      busyWait(2_500); // like a synchronous workspace scan or trace on the extension host
       const r = await parsed;
       assert.match(r.filePath, /a\.ts/);
       assert.equal(events.some((e) => e.kind === 'startTimeout'), false, 'no false timeout');

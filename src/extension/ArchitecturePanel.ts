@@ -54,6 +54,8 @@ export class ArchitecturePanel {
   private explorerQueue: Promise<unknown> = Promise.resolve();
   private disposed = false;
   private busy = false;
+  private tracing = false;
+  private revision = 0;
   private routeTraceCache: RouteTraceDataWire | null = null;
   private routeAnalysisAbort: AbortController | undefined;
   /** "Trace by function": built from the same analysis as routeTraceCache. */
@@ -70,6 +72,7 @@ export class ArchitecturePanel {
     panel: vscode.WebviewPanel,
     private readonly extensionUri: vscode.Uri,
     private readonly index: IndexService,
+    readonly root: string,
     private readonly log?: vscode.LogOutputChannel,
   ) {
     this.panel = panel;
@@ -122,9 +125,7 @@ export class ArchitecturePanel {
     this.indexController = new SymbolIndexController({
       index,
       explorer: this.explorer,
-      get workspaceRoot() {
-        return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
-      },
+      workspaceRoot: root,
       post: (m) => this.bus.post(m),
       openEditor: (filePath, line) => this.openInEditor(filePath, line),
       exclusive: (fn) => this.exclusive(fn),
@@ -146,10 +147,14 @@ export class ArchitecturePanel {
   static createOrShow(
     extensionUri: vscode.Uri,
     index: IndexService,
+    root: string,
     log?: vscode.LogOutputChannel,
   ): ArchitecturePanel {
     const column = vscode.window.activeTextEditor?.viewColumn ?? vscode.ViewColumn.One;
 
+    if (ArchitecturePanel.current && ArchitecturePanel.current.root !== root) {
+      ArchitecturePanel.current.dispose();
+    }
     if (ArchitecturePanel.current) {
       ArchitecturePanel.current.panel.reveal(column);
       return ArchitecturePanel.current;
@@ -157,7 +162,7 @@ export class ArchitecturePanel {
 
     const panel = vscode.window.createWebviewPanel(
       'codemapArchitecture',
-      'CodeMap Architecture',
+      (vscode.workspace.workspaceFolders?.length ?? 0) > 1 ? 'CodeMap Architecture — ' + root : 'CodeMap Architecture',
       column,
       {
         enableScripts: true,
@@ -168,8 +173,22 @@ export class ArchitecturePanel {
       },
     );
 
-    ArchitecturePanel.current = new ArchitecturePanel(panel, extensionUri, index, log);
+    ArchitecturePanel.current = new ArchitecturePanel(panel, extensionUri, index, root, log);
     return ArchitecturePanel.current;
+  }
+
+  private invalidateTrace(): void {
+    this.routeAnalysisAbort?.abort();
+    this.routeAnalysisAbort = undefined;
+    this.routeTraceCache = null;
+    this.functionFlow = undefined;
+    this.variableCatalogAbort?.abort();
+    this.variableCatalogAbort = undefined;
+    this.variableInputs = undefined;
+    this.variableFlow = undefined;
+    if (this.tracing) {
+      void this.sendRouteTraceData();
+    }
   }
 
   async refresh(): Promise<void> {
@@ -189,6 +208,7 @@ export class ArchitecturePanel {
         });
         return;
       }
+      this.invalidateTrace();
       await this.exclusive(() => this.explorer.refresh());
       void this.explorer.startIndexing();
       this.sendGitStatus();
@@ -211,7 +231,7 @@ export class ArchitecturePanel {
    * instead of rebuilding, so nothing the user expanded is lost.
    */
   private async onWebviewReady(): Promise<void> {
-    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const root = this.root;
     if (root && !this.busy && this.explorer.isBootstrapped(root)) {
       this.explorer.resend();
       this.sendGitStatus();
@@ -237,7 +257,7 @@ export class ArchitecturePanel {
         });
         return;
       }
-      await this.exclusive(() => this.explorer.bootstrap(folders[0].uri.fsPath));
+      await this.exclusive(() => this.explorer.bootstrap(this.root));
       void this.explorer.startIndexing();
       this.sendGitStatus();
     } catch (err) {
@@ -294,7 +314,7 @@ export class ArchitecturePanel {
     if (!folders?.length) {
       return;
     }
-    const root = folders[0].uri.fsPath;
+    const root = this.root;
     this.liveBatcher = new FsEventBatcher({
       delayMs: 300,
       maxWaitMs: 1500,
@@ -362,6 +382,7 @@ export class ArchitecturePanel {
         return;
       }
       try {
+        this.invalidateTrace();
         await this.explorer.applyFsChanges(events);
         this.git?.requestRefresh();
       } catch (err) {
@@ -460,7 +481,12 @@ export class ArchitecturePanel {
         case 'node:select':
         case 'search:query':
         case 'filter:update':
+          break;
         case 'viewMode:set':
+          this.tracing = msg.payload.mode === 'route-trace';
+          if (!this.tracing) {
+            this.routeAnalysisAbort?.abort();
+          }
           break;
         case 'routeTrace:request':
           await this.sendRouteTraceData();
@@ -500,6 +526,7 @@ export class ArchitecturePanel {
   }
 
   private async sendRouteTraceData(): Promise<void> {
+    this.tracing = true;
     const folders = vscode.workspace.workspaceFolders;
     if (!folders || folders.length === 0) {
       this.bus.post({
@@ -523,13 +550,14 @@ export class ArchitecturePanel {
         const controller = new AbortController();
         this.routeAnalysisAbort = controller;
         const service = new WorkspaceAnalysisService();
-        const result = await service.analyzeAsync(folders[0].uri.fsPath, {
+        const result = await service.analyzeAsync(this.root, {
           includeCallChains: true,
           signal: controller.signal,
         });
-        if (this.routeAnalysisAbort === controller) {
-          this.routeAnalysisAbort = undefined;
+        if (controller.signal.aborted || this.disposed || this.routeAnalysisAbort !== controller) {
+          return;
         }
+        this.routeAnalysisAbort = undefined;
         this.functionFlow = new FunctionFlowService({
           workspaceRoot: result.workspaceRoot,
           files: result.files,
@@ -546,6 +574,7 @@ export class ArchitecturePanel {
           traces: result.routeTraces ?? [],
           runtimeTraces: [],
           functions: this.functionFlow.catalog(),
+          revision: ++this.revision,
         };
         this.routeTraceCache.runtimeTraces = this.runtimeTraceSummaries();
         // Shows in the "CodeMap" log what the Functions tab was given.
@@ -574,6 +603,7 @@ export class ArchitecturePanel {
         // Superseded or panel disposed — nothing to report.
         return;
       }
+      this.tracing = false;
       this.bus.post({
         type: 'error',
         payload: {
@@ -809,6 +839,9 @@ export class ArchitecturePanel {
   }
 
   dispose(): void {
+    if (this.disposed) {
+      return;
+    }
     ArchitecturePanel.current = undefined;
     this.disposed = true;
     this.functionFlow = undefined;

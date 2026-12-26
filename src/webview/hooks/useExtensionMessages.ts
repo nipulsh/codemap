@@ -1,3 +1,4 @@
+import { finishesRouteRequest } from '../routeLoading';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ExtensionToWebview, WebviewToExtension } from '../../../shared/messages';
 import { safeParseExtensionToWebview } from '../../../shared/messages';
@@ -153,6 +154,9 @@ export function useExtensionMessages(): {
       return;
     }
     const msg: ExtensionToWebview = parsed.data;
+    if (finishesRouteRequest(msg.type, msg.type === 'error' ? msg.payload.scope : undefined)) {
+      setRouteTraceLoading(false);
+    }
     switch (msg.type) {
       case 'graph:full': {
         const ids = new Set(msg.payload.nodes.map((n) => n.id));
@@ -210,9 +214,10 @@ export function useExtensionMessages(): {
       case 'search:results':
         break;
       case 'routeTrace:data':
+        setRuntimeOverlay(null);
+        setRuntimeOverlayError(null);
         setRouteTraceData(msg.payload);
         setRuntimeTraces(msg.payload.runtimeTraces ?? []);
-        setRouteTraceLoading(false);
         setViewMode('route-trace');
         setError(null);
         break;

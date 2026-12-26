@@ -3,8 +3,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![VS Code](https://img.shields.io/badge/VS%20Code-Extension-007ACC?logo=visualstudiocode&logoColor=white)](https://code.visualstudio.com/)
-[![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/unit%20tests-257%20passing-brightgreen)](#validation)
+[![Node.js](https://img.shields.io/badge/Node.js-24-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![Tests](https://github.com/nipulsh/codemap/actions/workflows/validate.yml/badge.svg?branch=feat%2Fruntime-transport)](#validation)
 
 > **Explore your codebase like a map** — expand folders, trace HTTP routes, and overlay live runtime spans inside VS Code.
 
@@ -307,8 +307,8 @@ quadrantChart
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 18+
-- [Visual Studio Code](https://code.visualstudio.com/) 1.85+
+- [Node.js](https://nodejs.org/) 24 for development and tests
+- [Visual Studio Code](https://code.visualstudio.com/) 1.101+
 
 ### From source
 
@@ -328,6 +328,12 @@ Press **F5** to launch the Extension Development Host, then:
 | 3 | Optional: **CodeMap: Open Route Trace** for HTTP routes |
 | 4 | Optional: **CodeMap: Generate Architecture Document** |
 
+In multi-root workspaces, choose one folder when opening a map, tracing routes or generating documentation. Run Open Architecture again to switch folders. Each folder has its own index. Refresh Graph and watched file changes rebuild active trace analysis.
+
+**Generate** creates a new Markdown file. Set `codemap.architectureFile` to a relative path in an existing workspace directory. **Update** replaces only the text between `<!-- codemap:begin -->` and `<!-- codemap:end -->`. For earlier documents, add those markers around the generated portion once. Keep your notes outside the markers.
+
+**Copy Agent Context** copies condensed text by default. Set `codemap.documentation.agentOptimized` to `false` to copy the full report.
+
 </details>
 
 ---
@@ -339,7 +345,9 @@ Press **F5** to launch the Extension Development Host, then:
 | `npm run compile` | Bundle extension, worker, and webview |
 | `npm run watch` | Rebuild on file changes |
 | `npm run typecheck` | TypeScript check (extension + webview) |
-| `npm run test:unit` | Fixture, protocol, and cross-process integration tests (258; 1 POSIX-only skip on Windows) |
+| `npm test` | Build, lint, typecheck and run both test suites |
+| `npm run test:unit` | Unit, fixture, protocol and cross-process integration tests |
+| `npm run test:vscode` | Run the extension in an isolated VS Code profile |
 | `npm run lint` | ESLint over `src`, `shared`, and `tests` |
 | `npm run benchmark` | All performance suites → `benchmark-results/REPORT.md` |
 | `npm run benchmark:workspace` | Workspace analysis, lazy-vs-eager, document size |
@@ -441,11 +449,10 @@ For engineer-oriented deep dives, see [`docs/`](docs/README.md).
 
 ## Validation
 
-| Check | Status |
+| Check | How to run |
 |-------|--------|
-| Unit tests | 257 passing, 1 skipped on Windows (POSIX file mode) |
-| Typecheck | fails on `shared/graph.ts` (zod 4 `z.record` arity; pre-existing, tracked in docs/14 Known gaps) |
-| Lint | pass |
+| Local validation | `npm test` |
+| Continuous integration | [Validation runs](https://github.com/nipulsh/codemap/actions/workflows/validate.yml) |
 | Benchmarks | `npm run benchmark` |
 
 ---

@@ -225,6 +225,27 @@ const TARGET = process.env.CODEMAP_TEST_FILE;
     assert.match(err.payload.message, /outside the workspace/i);
   });
 
+  test('refresh rebuilds the route function catalog after a source edit', async () => {
+    const catalog = async () => {
+      const start = h.received.length;
+      h.send({ type: 'routeTrace:request' });
+      const result = await waitFor('routes', () => h.received.slice(start).find(m => m.type === 'routeTrace:data'));
+      return JSON.stringify(result.payload.functions);
+    };
+    const file = join(root, 'src', 'addedForRefresh.ts');
+    const fs = await import('node:fs');
+    assert.doesNotMatch(await catalog(), /addedForRefresh/);
+    try {
+      fs.writeFileSync(file, 'export function addedForRefresh() {}');
+      const start = h.received.length;
+      h.send({ type: 'graph:refresh' });
+      await waitFor('refreshed graph', () => h.received.slice(start).find(m => m.type === 'graph:full'));
+      assert.match(await catalog(), /addedForRefresh/);
+    } finally {
+      fs.unlinkSync(file);
+    }
+  });
+
   test('closing a folder removes every file under it, including import targets', async () => {
     const index = `${root}/src/index.ts`;
     h.send({ type: 'file:expand', payload: { path: index } });

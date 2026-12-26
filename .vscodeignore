@@ -13,6 +13,8 @@ vsc-extension-quickstart.md
 **/*.tsx
 **/.vscode-test.*
 esbuild.mjs
+parser-version.mjs
+.github/**
 plan.md
 node_modules/**
 docs/**

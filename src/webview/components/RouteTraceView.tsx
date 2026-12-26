@@ -95,6 +95,11 @@ export function RouteTraceView({
     });
   }, [sortedRoutes, methodFilter, pathFilter]);
 
+  useEffect(() => {
+    setSelectedRouteId(previous =>
+      sortedRoutes.some(r => r.id === previous) ? previous : sortedRoutes[0]?.id);
+  }, [sortedRoutes]);
+
   const selectedTrace = useMemo(() => {
     if (!selectedRouteId) {
       return undefined;
@@ -145,6 +150,7 @@ export function RouteTraceView({
     traceDisplayMode,
     selectedRouteId,
     selectedRuntimeTraceId,
+    data.revision,
     onSelectRuntimeTrace,
   ]);
 
@@ -283,12 +289,13 @@ export function RouteTraceView({
   );
 
   if (traceBy === 'variables') {
-    return <VariableTracer header={sidebarHeader} />;
+    return <VariableTracer key={data.revision} header={sidebarHeader} />;
   }
 
   if (traceBy === 'functions') {
     return (
       <FunctionTracer
+        key={data.revision}
         functions={data.functions}
         workspaceRoot={workspaceRoot}
         header={sidebarHeader}

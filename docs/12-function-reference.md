@@ -59,7 +59,7 @@ registerSummaryCommands → codemap.summarizeFile(uri, symbol?) → SummaryPanel
 | | |
 |--|--|
 | **File** | ~L123 |
-| **Purpose** | Load root graph for the first workspace folder |
+| **Purpose** | Load root graph for the selected workspace folder |
 | **Returns** | `Promise<void>` |
 | **Called by** | open command, `ready` message (first time only; later `ready` → `explorer.resend()`) |
 | **Calls** | `explorer.bootstrap` |
@@ -71,7 +71,7 @@ registerSummaryCommands → codemap.summarizeFile(uri, symbol?) → SummaryPanel
 if busy: return
 busy = true
 if no workspaceFolders: post error; return
-await explorer.bootstrap(folders[0].fsPath)
+await explorer.bootstrap(selectedRoot)
 finally busy = false
 ```
 

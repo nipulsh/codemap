@@ -130,6 +130,7 @@ export const RouteTraceDataSchema = z.object({
     .optional(),
   /** Workspace functions for the "by function" tab (absent from older hosts). */
   functions: z.array(FunctionCatalogEntrySchema).optional(),
+  revision: z.number().int().nonnegative().optional(),
 });
 
 export type RouteDefinitionWire = z.infer<typeof RouteDefinitionSchema>;

@@ -396,7 +396,7 @@ Behaviour that is missing or wrong today, found in the Dec 2026 codebase review.
 - [ ] **Variables: query keys from constants are not listed (verified).** `queryKey: [KEY]` or `productKeys.all()` is missed; only a literal first element counts. Keys that share their first element are merged.
 - [ ] **Variables: no cap on accesses per node (verified).** 20 000 reads in one function produce 20 001 accesses and a 1.3 MB `variableFlow:data` message.
 - [ ] **Variables: deeply nested expressions drop a whole file from the list (verified).** ~3000 nested parentheses overflow the recursive walk; the error is swallowed, so the file's variables silently disappear.
-- [ ] **Variables: the file list goes stale.** Refresh re-reads file text but takes the file list from the route analysis, which is never re-run while the panel is open: new files are missing until the panel is reopened. Switching tabs remounts the tab, which rescans the workspace and forgets the selected variable.
+- [x] Variables refresh their file list on analysis changes. Rebuilding the tab loses its selection.
 - [ ] **Variables: traces run synchronously on the extension host.** The list yields every 40 files, a trace does not; slice selectors and query keys parse every file that contains the name.
 - [ ] **Variables: possible Windows path-case mismatch (not verified).** Importers are matched on `normalizePath` strings; a drive-letter case difference between an import's `resolvedPath` and the file's `absolutePath` would hide that importer.
 - [ ] **Shared nodes keep the first label.** A component both called (`Banner()`) and rendered (`<Banner />`) from different callers is one trace node; its label follows the first use seen.
@@ -415,8 +415,8 @@ Behaviour that is missing or wrong today, found in the Dec 2026 codebase review.
 - [ ] **Queued events are lost on process exit** unless the app calls `sink.close()`; the timer is unref'd and there is no `beforeExit` hook.
 - [ ] **One endpoint file per user.** Two VS Code windows with trace servers: apps connect to whichever wrote the file last.
 - [x] **Typecheck fails on `main`.** `shared/graph.ts` called `z.record(z.unknown())` with one argument, invalid in zod 4 (TS2554 ×2; type-only, parsing worked). Fixed 20 Dec 2026: `z.record(z.string(), z.unknown())`.
-- [ ] **Stale route traces.** `routeTraceCache` in `ArchitecturePanel` is never invalidated — not by the file watcher, not by Refresh Graph.
-- [ ] **Multi-root workspaces ignored.** `folders[0]` is hardcoded in `ArchitecturePanel` and `architectureCommands`.
+- [x] Watcher batches and Refresh Graph invalidate the trace analysis.
+- [x] Multi-root workspaces support one selected folder at a time.
 - [ ] **Dead protocol messages.** `search:query`, `filter:update`, `node:select`, `viewMode:set` are no-ops on the host. (Search itself now uses `index:search`.)
 - [x] **Single-worker "pool"** (see decision 7). Was already multi-worker; its priority queue was broken (user clicks queued behind prefetch). Fixed Dec 2026.
 - [ ] **Opening a file is only documented in the "?" help popover.** Ctrl/Cmd+click is listed there, but there is no open button on nodes, and a plain click on a non-source file does nothing.
@@ -434,7 +434,7 @@ Behaviour that is missing or wrong today, found in the Dec 2026 codebase review.
 - [ ] **Unexplained: in the user's F5 dev host the parse workers never answered** (empty symbol index, "Parsing index.ts…" forever) while the same build works in a clean VS Code 1.151 on the same folder. Suspected: the debugger attached by F5. Awaiting the CodeMap log from the user's window. Re-checked 17 Dec 2026: the user's only index (`ClickStorm Leaderboard`, F5 dev host, 03:08) has the schema but 0 files / 0 symbols; that build had no CodeMap log. The current build passes `tests/vscode` (real VS Code 1.151, real worker, `node:sqlite`) on the small-app fixture, this repo and a copy of ClickStorm with a space in its path: files are stored in SQLite and their functions shown.
 - [x] **Parse cache outlived parser changes.** Entries were fresh by content hash alone, so after a parser fix the graph kept showing the old parser's symbols (e.g. none) for every unchanged file, and those files never reached the symbol table on expand. Fixed 17 Dec 2026: `parserVersion` stamp (docs/09); regression tests `tests/parse-cache-version.test.ts` and `tests/vscode` (stale-entry relaunch).
 - [ ] **Symbol table also outlives parser changes.** `SymbolIndex.syncFile` is a no-op when the file's content hash equals `symbols_hash`, so declarations extracted by an old `extractDeclarations` stay in search/resolution until the file is edited (or Clean + re-index); the parse-cache stamp does not reach it.
-- [ ] **Parser hash is computed once per `npm run watch`.** Parser edits during a watch session do not change `PARSER_VERSION`; restart the watcher (or run `npm run compile`). It also does not cover `src/utils`, `shared` or a TypeScript upgrade (bump `SCHEMA` in `src/parser/version.ts` for those).
+- [x] Watch rebuilds regenerate the parser hash. Bump SCHEMA for parser dependencies outside src/parser.
 - [ ] **Parse-cache writes bypass `IndexService`'s never-throw guard.** `SqliteParseStore` calls `SymbolIndex` directly, so a database error (e.g. `SQLITE_BUSY` past the 3 s timeout) makes `FileCache.setAsync` throw and the expand fail, and the store keeps writing after `IndexService` has disabled itself.
 - [ ] **`npm test` (vscode-test) runs a stale test.** `.vscode-test.mjs` loads `out/test/**/*.test.js`, which esbuild never builds (the file there dates from July). Real-VS-Code coverage is `node tests/vscode/run.mjs` (`npm run test:vscode`).
 - [ ] **Extension host stalls.** VS Code flagged CodeMap as making the extension host unresponsive (~470 ms, 16 Dec, profile in `%TEMP%/exthost-e6e2c2.cpuprofile`); the host does synchronous `readFileSync`, hashing, directory listing and `DatabaseSync` work.
@@ -459,11 +459,11 @@ Behaviour that is missing or wrong today, found in the Dec 2026 codebase review.
 - [ ] **Nest inherited routes and Next.js re-exports.** `class C extends Base` does not inherit `Base`'s routes; `export { GET } from './handlers'` and `export const { GET, POST } = handlers` (next-auth) in `route.ts` are not read. A folder called `app` in a non-Next project containing `route.ts` with an exported `GET` is read as a Next route.
 - [ ] **Route extraction recurses on very long call chains.** A 6000-call method chain throws `Maximum call stack size exceeded` in the extractor; the analyzer records it as a per-file error (the other files are unaffected).
 - [ ] **Packaged-extension check is manual.** The e2e suite only runs against the source tree. To run it against the `.vsix`, unpack it, point `extensionDevelopmentPath` at the unpacked `extension/` folder AND bundle the tests (with mocha not external) inside it; otherwise VS Code cannot map the test files to the extension and the webview-spy tests time out. 20 Dec 2026: 19 pass, 1 pending, same as the source build.
-- [ ] **README test badge is stale.** It says 257 unit tests passing; the suite has 903 (902 pass, 1 skipped on Windows).
+- [x] The README links to the validation workflow.
 - [ ] **No CI step builds the `.vsix`.** Package contents (stray folders such as `.freebuff/`, old `out/` stubs) are only visible in the `vsce package` file list.
 - [ ] **DOM types are still visible to extension-host code for anything the lint rule does not list** (e.g. `navigator`, `fetch` DOM overloads, `MouseEvent` types). A separate test tsconfig would be stricter but adds a third `tsc` run.
 - [ ] **`npm run typecheck` is not part of `pretest`** (compile + lint only) and esbuild does not type-check, so type errors can land unnoticed.
-- [ ] **`npm test` (`vscode-test`) runs a stale scaffold.** `.vscode-test.mjs` runs `out/test/**/*.test.js`, which holds only `extension.test.js` built in July from `src/test/extension.test.ts`; `esbuild.mjs` never rebuilds it. The real suites are `npm run test:unit` and `npm run test:vscode`.
+- [x] npm test runs build, lint, type checks and both suites.
 - [ ] **`worker-pool-diagnostics` "busy main thread" test is load-sensitive.** With `startTimeoutMs: 400` and a 150 ms slow-ready worker, it failed once ("did not start within 0.4 s") while `test:vscode` and `tsc` ran at the same time; 5/5 passes alone.
 - [ ] **Symbol index: CommonJS `require()` imports are not resolved.** Only ESM `import` bindings feed the resolver; `const x = require('./m')` callees stay unresolved (CJS *exports* are indexed).
 - [ ] **Symbol index: `new X()`, method calls on instances and calls through object members** are not call edges (pre-existing call extraction limit), so the resolver never sees them.
@@ -500,7 +500,7 @@ Behaviour that is missing or wrong today, found in the Dec 2026 codebase review.
 - [x] **Function list said "No functions found" with an outdated extension host.** A newer webview with an older host (no `functions` field) showed an empty workspace. Fixed 18 Dec 2026: `describeFunctionCatalog` tells apart host-outdated / empty / no-match / limited (tests `functions-list*.test.ts`); the host logs the function count after analysis.
 - [ ] **Function list: `.mjs` / `.cjs` files are never scanned** (`isSourceFile` regex in `src/scanner/ignore.ts`), so such workspaces show an empty list. Also affects the explorer.
 - [ ] **Function list: functions nested in an IIFE or another function are not listed** (only top-level declarations).
-- [ ] **Function list: multi-root workspaces analyse only `folders[0]`.**
+- [x] The function catalog follows the selected root.
 - [ ] **Host/webview version mismatch is only detected when `functions` is missing.** No build stamp is exchanged.
 - [ ] **Function list: the "empty" message hard-codes the scanned extensions;** it drifts if `isSourceFile` changes. `routeTrace:data` (~0.6 MB on large workspaces) has no size cap.
 - [ ] **Multi-select: Ctrl/Cmd + A and Esc are window-wide while the graph is shown.** With the Summary / Trace panel open, Ctrl+A on its text selects graph nodes instead of the text (inputs are excepted). Esc on an open context menu also clears the selection.
@@ -508,7 +508,7 @@ Behaviour that is missing or wrong today, found in the Dec 2026 codebase review.
 - [ ] **Multi-select: the function-flow graph (Route Trace → Functions) has no selection or dragging;** its layout is computed and nodes are fixed.
 - [ ] **Route traces still cannot start at a method.** `router.post('/login', controller.login)` handlers are resolved by simple name in `resolveEntryHandler`, so method handlers stay unresolved in the Routes tab (the Functions tab can trace them).
 - [ ] **Function flow: PascalCase classes are listed as functions.** The parser tags classes such as `ArchitecturePanel` / `ExplorerService` as `Component`, so they appear in the Functions list and "trace" their class body.
-- [ ] **Function flow is stale after edits.** It is built from the same never-invalidated analysis as `routeTraceCache` (see "Stale route traces"), and its `CallChainContext` keeps file text and ASTs, so the list and traces do not change until the panel is reopened.
+- [x] Analysis revisions reset cached function and variable traces.
 - [ ] **Function flow traces run synchronously on the extension host.** A trace parses every file it reaches (first `activate` trace in this repo ≈ 330 ms, 162 nodes); on large workspaces this can stall the host.
 - [ ] **Function flow: "Unresolved calls (N)" counts library calls.** The analyzer records every external call as `external-module`, so N is mostly library calls already drawn as `lib` nodes (131 of 131 for this repo's `activate`).
 - [x] ~~**Function flow: no keyboard re-root.**~~ Moot: clicking a node no longer re-roots (18 Dec 2026).

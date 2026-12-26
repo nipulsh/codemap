@@ -6,15 +6,23 @@ import { registerSummaryCommands } from './SummaryPanel';
 import { IndexService } from '../index/IndexService';
 import { SymbolIndexController } from './symbolIndexController';
 import { cleanSummary } from '../../shared/symbolIndex';
+import { selectRoot } from './selectRoot';
+import { indexDirectory } from './rootIndex';
 
-let indexService: IndexService | undefined;
+const indexes = new Map<string, IndexService>();
 
-/** One symbol index per workspace, in VS Code's workspace storage folder. */
-function getIndex(context: vscode.ExtensionContext): IndexService {
-  indexService ??= IndexService.open(context.storageUri?.fsPath, {
-    onError: (message) => void vscode.window.showWarningMessage(`CodeMap: ${message}`),
-  });
-  return indexService;
+function getIndex(context: vscode.ExtensionContext, root: string): IndexService {
+  const multi = !!vscode.workspace.workspaceFile || (vscode.workspace.workspaceFolders?.length ?? 0) > 1;
+  const dir = indexDirectory(context.storageUri?.fsPath, root, multi);
+  const key = dir ?? root;
+  let index = indexes.get(key);
+  if (!index) {
+    index = IndexService.open(dir, {
+      onError: message => void vscode.window.showWarningMessage(`CodeMap: ${message}`),
+    });
+    indexes.set(key, index);
+  }
+  return index;
 }
 
 /** "CodeMap" in the Output panel; VS Code also writes it to the window's log folder. */
@@ -26,16 +34,36 @@ export function activate(context: vscode.ExtensionContext): void {
   registerArchitectureCommands(context);
   registerRuntimeServerCommands(context);
   registerSummaryCommands(context);
-  context.subscriptions.push(
-    vscode.commands.registerCommand('codemap.openArchitecture', () => {
-      const panel = ArchitecturePanel.createOrShow(context.extensionUri, getIndex(context), outputLog);
-      void panel.bootstrap();
-    }),
-  );
+  async function open(trace = false) {
+    const root = await selectRoot();
+    if (!root) {
+      return;
+    }
+    const panel = ArchitecturePanel.createOrShow(context.extensionUri, getIndex(context, root), root, outputLog);
+    if (trace) {
+      await panel.openRouteTrace();
+    } else {
+      await panel.bootstrap();
+    }
+  }
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('codemap.cleanSymbolIndex', () => {
-      const index = getIndex(context);
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      const panel = ArchitecturePanel.current;
+      if (panel && !vscode.workspace.workspaceFolders?.some(f => f.uri.fsPath === panel.root)) {
+        panel.dispose();
+      }
+    }),
+    vscode.commands.registerCommand('codemap.openArchitecture', () => open()),
+    vscode.commands.registerCommand('codemap.openRouteTrace', () => open(true)),
+    vscode.commands.registerCommand('codemap.refreshGraph', () =>
+      ArchitecturePanel.current ? ArchitecturePanel.current.refresh() : open()),
+    vscode.commands.registerCommand('codemap.cleanSymbolIndex', async () => {
+      const root = ArchitecturePanel.current?.root ?? await selectRoot();
+      if (!root) {
+        return;
+      }
+      const index = getIndex(context, root);
       if (!index.available) {
         void vscode.window.showWarningMessage(`CodeMap: symbol index unavailable (${index.unavailableReason ?? 'unknown'})`);
         return;
@@ -45,7 +73,7 @@ export function activate(context: vscode.ExtensionContext): void {
         : new SymbolIndexController({
             index,
             explorer: { revealSymbol: async () => undefined },
-            workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '',
+            workspaceRoot: root,
             post: () => undefined,
             openEditor: async () => undefined,
             exclusive: (fn) => fn(),
@@ -54,28 +82,12 @@ export function activate(context: vscode.ExtensionContext): void {
       void vscode.window.showInformationMessage(`CodeMap: ${cleanSummary(summary)}`);
     }),
   );
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand('codemap.refreshGraph', () => {
-      if (ArchitecturePanel.current) {
-        void ArchitecturePanel.current.refresh();
-      } else {
-        const panel = ArchitecturePanel.createOrShow(context.extensionUri, getIndex(context), outputLog);
-        void panel.bootstrap();
-      }
-    }),
-  );
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand('codemap.openRouteTrace', () => {
-      const panel = ArchitecturePanel.createOrShow(context.extensionUri, getIndex(context), outputLog);
-      void panel.openRouteTrace();
-    }),
-  );
 }
 
 export function deactivate(): void {
   ArchitecturePanel.current?.dispose();
-  indexService?.close();
-  indexService = undefined;
+  for (const index of indexes.values()) {
+    index.close();
+  }
+  indexes.clear();
 }

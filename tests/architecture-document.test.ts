@@ -48,6 +48,13 @@ describe('ArchitectureAnalyzer', () => {
 });
 
 describe('ArchitectureDocumentBuilder', () => {
+  it('copies the full document when condensed agent output is disabled', () => {
+    const arch = analyzeArchitecture(analyzeFixture('small-app'));
+    const doc = buildArchitectureDocument(arch, { agentOptimized: false });
+    assert.equal(doc.agentContext, doc.fullMarkdown);
+    assert.notEqual(buildArchitectureDocument(arch).agentContext, doc.fullMarkdown);
+  });
+
   it('includes all required headings', () => {
     const result = analyzeFixture('small-app');
     const arch = analyzeArchitecture(result);

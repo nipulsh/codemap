@@ -263,9 +263,10 @@ describe('function flow: wire messages', () => {
 
     const routeData = safeParseExtensionToWebview({
       type: 'routeTrace:data',
-      payload: { routes: [], traces: [], functions: svc.catalog() },
+      payload: { routes: [], traces: [], revision: 7, functions: svc.catalog() },
     });
     assert.equal(routeData.success, true);
+    assert.equal(routeData.data.type === 'routeTrace:data' && routeData.data.payload.revision, 7);
   });
 
   it('still accepts route data without a function catalog', () => {
